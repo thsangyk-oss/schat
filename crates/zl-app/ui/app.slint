@@ -1,0 +1,2200 @@
+// zl-sv messaging app. Narrow windows (phones) show one pane at a time; wide windows show the
+// conversation list beside the open conversation. Panels (contacts, group info, search,
+// settings, …) are full-screen pages on phones and centered cards on desktops.
+
+import { ListView, Spinner, Palette } from "std-widgets.slint";
+import { Theme, Icon, IconButton, Avatar, Badge, Chip, SearchField, FormField, PrimaryButton, MenuRow, ToggleRow, SectionHeader, Divider, LoadingBar } from "theme.slint";
+import { ThreadItem, ChannelItem, StagedItem, PollOptionItem, MsgItem, ReactionChip, ContactItem, SearchItem, StickerItem, PackItem, GalleryItem, ThreadRow, Bubble, ContactRow, SearchRow, LongPress, ChannelIcon, ChannelBlock, ChannelRow } from "rows.slint";
+
+export { SnipWindow } from "snip.slint";
+export { BubbleWindow, BubbleItem } from "bubble.slint";
+export { Theme, ThreadItem, ChannelItem, StagedItem, PollOptionItem, MsgItem, ReactionChip, ContactItem, SearchItem, StickerItem, PackItem, GalleryItem }
+
+/// A row of the message context menu.
+component CtxItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> danger;
+    callback clicked();
+    height: Theme.mobile ? 48px : 36px;
+    border-radius: 8px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? (root.danger ? Theme.danger.with-alpha(0.10) : Theme.hover) : transparent;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        Icon { source: root.icon; width: 18px; height: 18px; y: (parent.height - self.height) / 2; tint: root.danger ? Theme.danger : Theme.text2; }
+        Text { text: root.text; color: root.danger ? Theme.danger : Theme.text; vertical-alignment: center; font-size: Theme.fs; horizontal-stretch: 1; overflow: elide; }
+        if root.hint != "": Text { text: root.hint; color: Theme.text3; font-size: 12px; vertical-alignment: center; }
+    }
+}
+
+/// A big action button of the phone message sheet: icon in a circle, label below.
+component ActionTile inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    callback clicked();
+    height: 76px;
+    border-radius: 14px;
+    background: ta.pressed ? Theme.pressed : Theme.dark ? #ffffff12 : Theme.surface2;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        Icon { source: root.icon; width: 24px; height: 24px; x: (parent.width - self.width) / 2; tint: Theme.accent; }
+        Text { text: root.text; color: Theme.text; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+    }
+}
+
+/// Full-screen page (narrow) or centered card (wide) with a title bar.
+component Page inherits Rectangle {
+    in property <bool> narrow;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> action-icon;
+    in property <bool> has-action;
+    in property <bool> busy;
+    callback close();
+    callback action();
+    property <length> card-w: narrow ? root.width : min(root.width - 48px, 540px);
+    property <length> card-h: narrow ? root.height : min(root.height - 48px, 760px);
+    background: narrow ? transparent : Theme.scrim;
+    TouchArea { }
+    if !narrow: TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        x: (root.width - root.card-w) / 2;
+        y: (root.height - root.card-h) / 2;
+        width: root.card-w;
+        height: root.card-h;
+        background: Theme.surface;
+        border-radius: narrow ? 0 : 16px;
+        clip: true;
+        drop-shadow-blur: narrow ? 0 : 24px;
+        drop-shadow-color: #00000040;
+        TouchArea { }
+        VerticalLayout {
+            Rectangle {
+                height: Theme.bar-h;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    IconButton {
+                        y: (parent.height - self.height) / 2;
+                        icon: narrow ? @image-url("icons/back.svg") : @image-url("icons/close.svg");
+                        clicked => { root.close(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: root.title; color: Theme.text; font-size: Theme.fs-title; font-weight: 700; overflow: elide; }
+                        if root.subtitle != "": Text { text: root.subtitle; color: Theme.text2; font-size: Theme.fs-small; overflow: elide; }
+                    }
+                    if root.busy: Spinner { indeterminate: true; width: 22px; height: 22px; y: (parent.height - self.height) / 2; }
+                    if root.has-action: IconButton {
+                        y: (parent.height - self.height) / 2;
+                        icon: root.action-icon;
+                        tint: Theme.accent;
+                        clicked => { root.action(); }
+                    }
+                }
+            }
+            Divider { }
+            @children
+        }
+    }
+}
+
+/// Bottom sheet (narrow) or small centered card (wide).
+component Sheet inherits Rectangle {
+    in property <bool> narrow;
+    in property <string> title;
+    in property <length> content-h: 200px;
+    callback close();
+    property <length> card-w: narrow ? root.width : min(root.width - 48px, 400px);
+    property <length> card-h: min(root.height - 40px, root.content-h + (root.title != "" ? 52px : 12px) + (narrow ? 14px : 8px));
+    background: Theme.scrim;
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        x: (root.width - root.card-w) / 2;
+        y: narrow ? root.height - root.card-h : (root.height - root.card-h) / 2;
+        width: root.card-w;
+        height: root.card-h;
+        background: Theme.raised;
+        border-top-left-radius: 18px;
+        border-top-right-radius: 18px;
+        border-bottom-left-radius: narrow ? 0 : 18px;
+        border-bottom-right-radius: narrow ? 0 : 18px;
+        clip: true;
+        TouchArea { }
+        VerticalLayout {
+            padding-top: narrow ? 6px : 4px;
+            padding-bottom: 8px;
+            if narrow: HorizontalLayout {
+                alignment: center;
+                padding-bottom: 4px;
+                Rectangle { width: 36px; height: 4px; border-radius: 2px; background: Theme.text3; }
+            }
+            if root.title != "": Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.fs;
+                font-weight: 700;
+                height: 44px;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            @children
+        }
+    }
+}
+
+component CallButton inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> label;
+    in property <color> color: #ffffff30;
+    in property <bool> active;
+    callback clicked();
+    spacing: 8px;
+    alignment: start;
+    Rectangle {
+        width: 64px;
+        height: 64px;
+        x: (parent.width - self.width) / 2;
+        border-radius: 32px;
+        background: root.active ? white : (ta.pressed ? root.color.darker(20%) : root.color);
+        ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        Icon { source: root.icon; tint: root.active ? #1d2733 : white; width: 28px; height: 28px; }
+    }
+    Text { text: root.label; color: #ffffffd0; font-size: 13px; horizontal-alignment: center; }
+}
+
+export component AppWindow inherits Window {
+    title: "Schat";
+    // Mini chat (Windows bubbles, bubbles.rs): a small frameless window with only one chat.
+    in property <bool> mini;
+    callback mini-close();
+    callback mini-expand();
+    callback mini-drag();
+    no-frame: root.mini;
+    always-on-top: root.mini;
+    icon: @image-url("../data/brand/schat-256.png");
+    preferred-width: 1100px;
+    preferred-height: 760px;
+    min-width: 320px;
+    min-height: 480px;
+    background: Theme.bg;
+    default-font-size: Theme.fs;
+
+    // ------------------------------------------------------------------ state from Rust
+    in-out property <string> screen: "setup";
+    in-out property <string> setup-server;
+    in-out property <string> setup-token;
+    in property <string> setup-error;
+    in property <bool> setup-busy;
+    in property <string> conn-text: "Đang kết nối…";
+    in property <bool> conn-ok;
+    in property <string> account-name;
+    in property <string> account-initials: "?";
+    in property <image> account-avatar;
+    in property <bool> account-has-avatar;
+
+    in property <[ThreadItem]> threads;
+    // folders: 0 all, 1 unread, 2 personal, 3 groups, 4 archived, 5 channels (shown first)
+    in property <[int]> folder-counts: [0, 0, 0, 0, 0, 0];
+    in-out property <int> folder: 0;
+    in property <[ChannelItem]> channels;
+    // the channel shown in the channels folder: its 1-1 chats above, its groups below
+    in-out property <string> channel;
+    in property <string> channel-name;
+    // sections: pinned, then 1-1 chats and groups (groups first when the channel says so)
+    in property <[ThreadItem]> channel-pinned;
+    in property <[ThreadItem]> channel-users;
+    in property <[ThreadItem]> channel-groups;
+    in property <bool> channel-groups-first;
+    in-out property <bool> channel-pinned-open: true;
+    in-out property <bool> channel-users-open: true;
+    // thread menu opened from a channel: pin inside it
+    in property <bool> menu-in-channel;
+    in property <bool> menu-channel-pinned;
+    in property <bool> channel-edit-groups-first;
+    // phones: a channel is open (rail + its chats) instead of the channel list
+    in-out property <bool> channel-open;
+    in-out property <bool> channel-groups-open: true;
+    // channel editor
+    in property <string> channel-edit-name;
+    in-out property <string> filter;
+    in-out property <string> selected-thread;
+    in-out property <bool> show-chat;
+
+    in property <string> thread-title;
+    in property <string> thread-subtitle;
+    in property <string> thread-initials;
+    in property <color> thread-color: Theme.accent;
+    in property <image> thread-avatar;
+    in property <bool> thread-has-avatar;
+    in property <bool> thread-is-group;
+    in property <bool> thread-muted;
+    in property <bool> thread-typing;
+    in property <bool> can-send: true;
+    in property <string> pinned-text;
+    in property <int> pinned-count;
+
+    in property <[MsgItem]> messages;
+    in property <bool> loading;
+    in property <bool> has-more;
+    in property <int> scroll-tick;
+    in property <int> jump-tick;
+    in property <float> jump-fraction;
+    /// true: put the target a third down the view; false: keep the old top row at the top.
+    in property <bool> jump-center: true;
+    in property <int> new-below;
+    in-out property <string> draft;
+    in property <bool> replying;
+    in property <string> reply-name;
+    in property <string> reply-text;
+    in property <[ContactItem]> mention-items;
+    in-out property <bool> show-stickers;
+    in property <[PackItem]> sticker-packs;
+    in property <[StickerItem]> stickers;
+    in-out property <string> sticker-pack;
+    in property <bool> stickers-loading;
+
+    in-out property <string> panel;
+    in-out property <string> sheet;
+    in-out property <string> dialog;
+
+    in property <string> menu-msg-id;
+    in property <string> menu-msg-preview;
+    in property <string> menu-msg-sender;
+    // where the message menu opens (window coordinates, desktop)
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in property <bool> menu-can-recall;
+    in property <bool> menu-can-copy;
+    in property <bool> menu-pinned;
+    in property <bool> menu-has-media;
+
+    in property <string> menu-thread-id;
+    in property <string> menu-thread-name;
+    in property <bool> menu-thread-pinned;
+    in property <bool> menu-thread-muted;
+    in property <bool> menu-thread-archived;
+    in property <bool> menu-thread-unread;
+    in property <bool> menu-thread-group;
+
+    in property <string> member-id;
+    in property <string> member-name;
+    in property <string> member-role;
+
+    in property <[ContactItem]> contacts;
+    in-out property <string> contact-filter;
+    in property <bool> contacts-loading;
+    in property <string> contacts-mode;
+    in property <int> selected-count;
+    in-out property <string> group-name-input;
+
+    in property <string> group-name;
+    in property <string> group-desc;
+    in property <string> group-initials;
+    in property <color> group-color: Theme.accent;
+    in property <image> group-avatar;
+    in property <bool> group-has-avatar;
+    in property <int> group-count;
+    in property <string> my-role;
+    in property <string> group-link;
+    in property <bool> group-loading;
+    in property <[ContactItem]> group-members;
+    in property <[bool]> group-settings: [false, false, false, false, false, false, false, false, false];
+
+    in-out property <string> search-query;
+    in property <[SearchItem]> search-results;
+    in property <bool> search-loading;
+    in-out property <bool> search-in-thread;
+
+    // notification settings (per device, see settings.rs)
+    in property <bool> notify-enabled: true;
+    in property <bool> notify-preview: true;
+    in property <bool> notify-sound: true;
+    in property <bool> notify-focused: true;
+    // group messages: 0 all, 1 only mentions, 2 never
+    in property <int> notify-groups;
+    // "Đang tạm tắt đến 14:30" or ""
+    in property <string> notify-paused;
+    // why the system blocks our notifications, or ""
+    in property <string> notify-block;
+    in-out property <bool> notify-block-hidden;
+    in property <bool> autostart-available;
+    in property <bool> autostart;
+    // Windows chat bubbles (bubbles.rs)
+    in property <bool> bubbles-available;
+    in property <bool> bubbles-on;
+    in property <string> bubbles-detail;
+    in property <bool> menu-thread-bubble;
+    // Android: left out of battery optimisation (stays connected in the background)
+    in property <bool> battery-ok: true;
+    in property <string> app-version;
+    // auto-update: "" | available | downloading | installing
+    in property <string> update-state;
+    in property <string> update-version;
+    in property <string> update-notes;
+    in property <string> update-size;
+    in property <float> update-progress;
+
+    in property <[GalleryItem]> gallery;
+    in property <int> gallery-selected;
+    in property <bool> gallery-loading;
+
+    in property <bool> viewer-open;
+    in property <image> viewer-image;
+    in property <bool> viewer-has-image;
+    in property <string> viewer-caption;
+
+    in property <string> dialog-title;
+    in property <string> dialog-text;
+    in property <string> dialog-ok-label: "OK";
+    in property <bool> dialog-danger;
+    in-out property <string> dialog-input;
+    in property <string> dialog-placeholder;
+
+    in property <string> toast;
+
+    // -- call: phase "" (none), "ringing", "dialing", "connecting", "connected", "ended"
+    in property <string> call-phase;
+    in property <string> call-name;
+    in property <string> call-initials;
+    in property <color> call-color: Theme.accent;
+    in property <image> call-avatar;
+    in property <bool> call-has-avatar;
+    in property <string> call-status;
+    in property <bool> call-video;
+    /// This device holds the call's audio.
+    in property <bool> call-here;
+    in property <bool> call-muted;
+    in-out property <bool> call-minimized;
+
+    out property <bool> narrow: root.width < 760px;
+
+    // ------------------------------------------------------------------ callbacks to Rust
+    callback save-setup(string, string);
+    callback reset-setup();
+    callback select-thread(string);
+    callback thread-menu(string);
+    callback set-folder(int);
+    callback set-channel(string);
+    callback filter-changed(string);
+    callback send(string);
+    callback typing(string);
+    callback attach();
+    callback load-older();
+    callback open-media(string);
+    callback open-link(string);
+    callback message-menu(string);
+    callback react(string, string);
+    callback jump-to(string);
+    callback open-sender(string);
+    callback reveal-recalled(string);
+    callback act(string, string);
+    callback cancel-reply();
+    callback pick-mention(string);
+    callback choose-pack(string);
+    callback send-sticker(string, string);
+    callback sticker-search(string);
+    callback open-panel(string);
+    callback close-panel();
+    callback close-sheet();
+    callback contact-clicked(string);
+    callback contact-filter-changed(string);
+    callback confirm-contacts();
+    callback find-phone(string);
+    callback member-clicked(string);
+    callback group-setting(int, bool);
+    callback search-changed(string);
+    callback search-open(string, string);
+    callback dialog-ok();
+    callback dialog-cancel();
+    callback gallery-toggle(string);
+    callback gallery-send();
+    callback viewer-close();
+    callback viewer-save();
+    callback dark-changed(bool);
+    // a Settings row: (key, value), see App::on_setting
+    callback setting(string, string);
+    // composer: Ctrl+V with an image/files on the clipboard (true: handled, not text)
+    callback paste() -> bool;
+    callback unstage(int);
+    // Windows screenshot: "window" (inside Schat) | "screen" (Schat minimized)
+    callback snip(string);
+    in property <[StagedItem]> staged;
+    // poll page (see polls.rs)
+    in property <string> poll-question;
+    in property <string> poll-meta;
+    in property <[PollOptionItem]> poll-options;
+    in property <bool> poll-multi;
+    in property <bool> poll-closed;
+    in property <bool> poll-can-end;
+    in property <bool> poll-can-add;
+    // ticked choices differ from my vote on the server
+    in property <bool> poll-changed;
+    in property <bool> poll-busy;
+    // new poll page
+    in-out property <string> poll-new-question;
+    in property <[string]> poll-new-options;
+    in-out property <bool> poll-new-multi: true;
+    in-out property <bool> poll-new-add: true;
+    in-out property <bool> poll-new-anon;
+    in-out property <bool> poll-new-pin;
+    callback poll-new-option(int, string);
+    callback open-poll(string);
+    in property <bool> can-snip;
+    callback scrolled-bottom(bool);
+    callback back() -> bool;
+
+    /// Copy text to the system clipboard (through a hidden text input).
+    public function copy-text(t: string) {
+        clip.text = t;
+        clip.select-all();
+        clip.copy();
+        clip.clear-selection();
+    }
+    public function refocus() { keys.focus(); }
+    /// `saved == false`: follow the system light/dark preference.
+    public function apply-theme(saved: bool, dark: bool) {
+        Theme.dark = saved ? dark : Palette.color-scheme == ColorScheme.dark;
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    property <length> kb-pad: Theme.mobile && root.virtual-keyboard-size.height > 0
+        ? max(0px, root.height - root.virtual-keyboard-position.y) : 0px;
+    property <length> safe-top: Theme.mobile ? root.safe-area-insets.top : 0px;
+    property <length> safe-bottom: Theme.mobile ? max(root.safe-area-insets.bottom, root.kb-pad) : 0px;
+
+    init => { keys.focus(); }
+
+    clip := TextInput { width: 0; height: 0; opacity: 0; read-only: true; }
+
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if (e.text == Key.Back || (e.text == Key.Escape && !Theme.mobile)) {
+                if (root.back()) { return accept; }
+                return reject;
+            }
+            reject
+        }
+
+        Rectangle {
+            y: root.safe-top;
+            height: root.height - root.safe-top - root.safe-bottom;
+
+            // ============================================================== setup
+            if root.screen == "setup": Rectangle {
+                background: Theme.bg;
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: min(root.width - 32px, 440px);
+                            background: Theme.surface;
+                            border-radius: 20px;
+                            border-width: root.narrow ? 0 : 1px;
+                            border-color: Theme.divider;
+                            VerticalLayout {
+                                padding: 26px;
+                                spacing: 14px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Image { source: @image-url("../data/brand/schat-128.png"); width: 56px; height: 56px; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: "Schat"; font-size: 24px; font-weight: 800; color: Theme.text; }
+                                        Text { text: "Zalo cá nhân, qua server riêng"; color: Theme.text2; font-size: Theme.fs-small; }
+                                    }
+                                }
+                                Text {
+                                    text: "Nhập địa chỉ server và mã thiết bị (tạo ở trang quản trị → Thiết bị). Máy này phải ở trong tailnet.";
+                                    wrap: word-wrap;
+                                    color: Theme.text2;
+                                }
+                                FormField { label: "Địa chỉ server"; text <=> root.setup-server; placeholder: "http://zl-server.your-tailnet.ts.net"; }
+                                FormField {
+                                    label: "Mã thiết bị";
+                                    text <=> root.setup-token;
+                                    placeholder: "dán mã 64 ký tự";
+                                    input-type: password;
+                                    accepted => { root.save-setup(root.setup-server, root.setup-token); }
+                                }
+                                if root.setup-error != "": Rectangle {
+                                    background: Theme.danger.with-alpha(0.1);
+                                    border-radius: 10px;
+                                    height: err.preferred-height + 16px;
+                                    err := Text { x: 12px; width: parent.width - 24px; text: root.setup-error; color: Theme.danger; wrap: word-wrap; vertical-alignment: center; }
+                                }
+                                HorizontalLayout {
+                                    alignment: end;
+                                    spacing: 10px;
+                                    if root.setup-busy: Spinner { indeterminate: true; width: 24px; height: 24px; y: 10px; }
+                                    PrimaryButton {
+                                        text: "Kết nối";
+                                        enabled: !root.setup-busy && root.setup-server != "" && root.setup-token != "";
+                                        clicked => { root.save-setup(root.setup-server, root.setup-token); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================== main
+            if root.screen == "main": HorizontalLayout {
+                // ---------------------------------------------------------- conversation list
+                if !root.narrow || !root.show-chat: Rectangle {
+                    width: root.narrow ? root.width : 370px;
+                    background: Theme.surface;
+                    VerticalLayout {
+                        // top bar
+                        Rectangle {
+                            height: Theme.bar-h + 4px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 38px;
+                                    Avatar {
+                                        y: (parent.height - self.height) / 2;
+                                        size: 38px;
+                                        initials: root.account-initials;
+                                        image: root.account-avatar;
+                                        has-image: root.account-has-avatar;
+                                        online: root.conn-ok;
+                                    }
+                                    TouchArea { clicked => { root.open-panel("settings"); } }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: root.conn-ok ? "Tin nhắn" : root.conn-text; color: Theme.text; font-size: root.conn-ok ? Theme.fs-title + 2px : Theme.fs; font-weight: 700; overflow: elide; }
+                                    if root.conn-ok && root.account-name != "": Text { text: root.account-name; color: Theme.text2; font-size: Theme.fs-small; overflow: elide; }
+                                }
+                                IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/search.svg"); clicked => { root.open-panel("search"); } }
+                                IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/edit.svg"); clicked => { root.open-panel("contacts"); } }
+                                // Settings (also: tap the avatar); a dot when an update or a notification problem waits
+                                Rectangle {
+                                    width: Theme.icon-btn;
+                                    IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/gear.svg"); clicked => { root.open-panel("settings"); } }
+                                    if root.update-state == "available" || root.notify-block != "": Rectangle {
+                                        x: parent.width - 14px;
+                                        y: (parent.height - Theme.icon-btn) / 2 + 6px;
+                                        width: 9px;
+                                        height: 9px;
+                                        border-radius: 4.5px;
+                                        background: root.notify-block != "" ? Theme.danger : Theme.accent;
+                                    }
+                                }
+                            }
+                        }
+                        if !root.conn-ok: LoadingBar { }
+                        // the system blocks our notifications
+                        if root.notify-block != "" && !root.notify-block-hidden: Rectangle {
+                            height: nb.preferred-height;
+                            background: Theme.danger.with-alpha(0.10);
+                            nb := HorizontalLayout {
+                                padding: 10px;
+                                padding-left: 14px;
+                                spacing: 10px;
+                                Icon { source: @image-url("icons/bell-off.svg"); width: 22px; height: 22px; y: (parent.height - self.height) / 2; tint: Theme.danger; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text { text: "Bạn sẽ không thấy thông báo tin nhắn"; color: Theme.text; font-weight: 700; overflow: elide; }
+                                    Text { text: root.notify-block; color: Theme.text2; font-size: Theme.fs-small; wrap: word-wrap; }
+                                }
+                                PrimaryButton { y: (parent.height - self.height) / 2; text: "Bật"; clicked => { root.setting("fix", ""); } }
+                                IconButton { y: (parent.height - self.height) / 2; size: 32px; icon-size: 16px; icon: @image-url("icons/close.svg"); clicked => { root.setting("hide-block", ""); } }
+                            }
+                        }
+                        // a new app build is on the server
+                        if root.update-state != "": Rectangle {
+                            height: upd.preferred-height;
+                            background: Theme.accent.with-alpha(0.12);
+                            upd := HorizontalLayout {
+                                padding: 10px;
+                                padding-left: 14px;
+                                spacing: 10px;
+                                Icon { source: @image-url("icons/download.svg"); width: 22px; height: 22px; y: (parent.height - self.height) / 2; tint: Theme.accent; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: root.update-state == "downloading" ? "Đang tải bản cập nhật… " + round(root.update-progress * 100) + "%"
+                                            : root.update-state == "installing" ? "Đang mở trình cài đặt…"
+                                            : "Có bản cập nhật mới";
+                                        color: Theme.text;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+                                    if root.update-state == "available": Text {
+                                        text: root.update-notes != "" ? root.update-notes : root.update-version + " · " + root.update-size;
+                                        color: Theme.text2;
+                                        font-size: Theme.fs-small;
+                                        overflow: elide;
+                                    }
+                                    if root.update-state == "downloading": Rectangle {
+                                        height: 4px;
+                                        border-radius: 2px;
+                                        background: Theme.surface2;
+                                        Rectangle {
+                                            x: 0;
+                                            width: parent.width * root.update-progress;
+                                            border-radius: 2px;
+                                            background: Theme.accent;
+                                        }
+                                    }
+                                }
+                                if root.update-state == "available": PrimaryButton {
+                                    y: (parent.height - self.height) / 2;
+                                    text: "Cập nhật";
+                                    clicked => { root.act("update-install", ""); }
+                                }
+                            }
+                        }
+                        // filter
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-bottom: 8px;
+                            SearchField {
+                                text <=> root.filter;
+                                placeholder: "Lọc hội thoại";
+                                edited(t) => { root.filter-changed(t); }
+                            }
+                        }
+                        // folders (Telegram-style)
+                        Flickable {
+                            height: 42px;
+                            content-width: folders.preferred-width;
+                            interactive: true;
+                            folders := HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+                                alignment: start;
+                                for f in [5, 0, 1, 2, 3, 4]: Chip {
+                                    y: 2px;
+                                    text: ["Tất cả", "Chưa đọc", "Cá nhân", "Nhóm", "Lưu trữ", "Kênh"][f];
+                                    active: root.folder == f;
+                                    count: root.folder-counts[f];
+                                    clicked => { root.folder = f; root.set-folder(f); }
+                                }
+                            }
+                        }
+                        Divider { }
+                        // channels folder (Discord-like): channel icons on the left, the open
+                        // channel's 1-1 chats and groups on the right
+                        // phones: the channel list first (Telegram-like)
+                        if root.folder == 5 && root.channels.length > 0 && root.narrow && !root.channel-open: VerticalLayout {
+                            vertical-stretch: 1;
+                            Rectangle {
+                                vertical-stretch: 1;
+                                ListView {
+                                    for c in root.channels: ChannelRow {
+                                        item: c;
+                                        clicked => { root.channel = c.id; root.channel-open = true; root.set-channel(c.id); }
+                                    }
+                                }
+                            }
+                            Divider { }
+                            MenuRow { icon: @image-url("icons/plus.svg"); text: "Tạo kênh mới"; clicked => { root.act("channel-new", ""); } }
+                        }
+                        if root.folder == 5 && root.channels.length > 0 && (!root.narrow || root.channel-open): SwipeGestureHandler {
+                            vertical-stretch: 1;
+                            enabled: root.narrow;
+                            handle-swipe-right: true;
+                            swiped => {
+                                if (self.current-position.x - self.pressed-position.x > 60px) {
+                                    root.channel-open = false;
+                                }
+                            }
+                            chan-view := HorizontalLayout {
+                                // follow the finger while swiping back
+                                x: parent.swiping ? max(0px, parent.current-position.x - parent.pressed-position.x) : 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                Rectangle {
+                                    width: 64px;
+                                    background: Theme.chat-bg;
+                                    Flickable {
+                                        content-height: rail.preferred-height;
+                                        rail := VerticalLayout {
+                                            padding-top: 6px;
+                                            padding-bottom: 6px;
+                                            alignment: start;
+                                            for c in root.channels: ChannelIcon {
+                                                item: c;
+                                                active: root.channel == c.id;
+                                                clicked => { root.channel = c.id; root.set-channel(c.id); }
+                                            }
+                                            Rectangle { height: 10px; Rectangle { width: 32px; height: 2px; background: Theme.divider; } }
+                                            Rectangle {
+                                                height: 56px;
+                                                Rectangle {
+                                                    x: 10px;
+                                                    y: 4px;
+                                                    width: 46px;
+                                                    height: 46px;
+                                                    border-radius: add-ta.has-hover ? 15px : 23px;
+                                                    background: add-ta.has-hover ? Theme.success : Theme.surface2;
+                                                    animate border-radius, background { duration: 150ms; }
+                                                    Icon { source: @image-url("icons/plus.svg"); width: 22px; height: 22px; tint: add-ta.has-hover ? white : Theme.success; }
+                                                }
+                                                add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.act("channel-new", ""); } }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { width: 1px; background: Theme.divider; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    // channel title; tap to edit
+                                    Rectangle {
+                                        height: 48px;
+                                        title-ta := TouchArea { mouse-cursor: pointer; clicked => { root.act("channel-edit", root.channel); } }
+                                        HorizontalLayout {
+                                            padding-left: root.narrow ? 2px : 14px;
+                                            padding-right: 8px;
+                                            spacing: 6px;
+                                            if root.narrow: IconButton { y: (parent.height - self.height) / 2; size: 40px; icon: @image-url("icons/back.svg"); clicked => { root.channel-open = false; } }
+                                            Text { text: root.channel-name; color: Theme.text; font-size: Theme.fs + 2px; font-weight: 700; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                            Icon { source: @image-url("icons/settings.svg"); width: 18px; height: 18px; y: (parent.height - self.height) / 2; tint: title-ta.has-hover ? Theme.text : Theme.text2; }
+                                        }
+                                    }
+                                    Divider { }
+                                    Flickable {
+                                        vertical-stretch: 1;
+                                        content-height: chan-col.preferred-height;
+                                        chan-col := VerticalLayout {
+                                            padding-top: 8px;
+                                            padding-bottom: 12px;
+                                            alignment: start;
+                                            if root.channel-pinned.length > 0: ChannelBlock {
+                                                title: "ĐÃ GHIM";
+                                                items: root.channel-pinned;
+                                                open <=> root.channel-pinned-open;
+                                                selected-thread: root.selected-thread;
+                                                narrow: root.narrow;
+                                                clicked(id) => { root.select-thread(id); }
+                                                menu(id) => { root.thread-menu(id); }
+                                                add => { root.act("channel-edit", root.channel); }
+                                            }
+                                            if !root.channel-groups-first: ChannelBlock {
+                                                title: "CÁ NHÂN";
+                                                items: root.channel-users;
+                                                open <=> root.channel-users-open;
+                                                selected-thread: root.selected-thread;
+                                                narrow: root.narrow;
+                                                clicked(id) => { root.select-thread(id); }
+                                                menu(id) => { root.thread-menu(id); }
+                                                add => { root.act("channel-edit", root.channel); }
+                                            }
+                                            ChannelBlock {
+                                                title: "NHÓM";
+                                                items: root.channel-groups;
+                                                open <=> root.channel-groups-open;
+                                                selected-thread: root.selected-thread;
+                                                narrow: root.narrow;
+                                                clicked(id) => { root.select-thread(id); }
+                                                menu(id) => { root.thread-menu(id); }
+                                                add => { root.act("channel-edit", root.channel); }
+                                            }
+                                            if root.channel-groups-first: ChannelBlock {
+                                                title: "CÁ NHÂN";
+                                                items: root.channel-users;
+                                                open <=> root.channel-users-open;
+                                                selected-thread: root.selected-thread;
+                                                narrow: root.narrow;
+                                                clicked(id) => { root.select-thread(id); }
+                                                menu(id) => { root.thread-menu(id); }
+                                                add => { root.act("channel-edit", root.channel); }
+                                            }
+                                            if root.channel-users.length + root.channel-groups.length + root.channel-pinned.length == 0: VerticalLayout {
+                                                padding: 20px;
+                                                spacing: 10px;
+                                                Text {
+                                                    text: root.filter != "" ? "Không có hội thoại nào khớp" : "Kênh này chưa có hội thoại nào";
+                                                    color: Theme.text2;
+                                                    horizontal-alignment: center;
+                                                    wrap: word-wrap;
+                                                }
+                                                if root.filter == "": HorizontalLayout {
+                                                    alignment: center;
+                                                    PrimaryButton { text: "Thêm hội thoại"; clicked => { root.act("channel-edit", root.channel); } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.folder != 5 || root.channels.length == 0: Rectangle {
+                            vertical-stretch: 1;
+                            ListView {
+                                for t in root.threads: ThreadRow {
+                                    item: t;
+                                    selected: t.id == root.selected-thread && !root.narrow;
+                                    clicked => { root.select-thread(t.id); }
+                                    menu => { root.thread-menu(t.id); }
+                                }
+                            }
+                            if root.threads.length == 0 || root.folder == 5: VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                padding: 24px;
+                                Icon { source: root.folder == 4 ? @image-url("icons/archive.svg") : root.folder == 5 ? @image-url("icons/hash.svg") : @image-url("icons/message.svg"); width: 44px; height: 44px; tint: Theme.text3; x: (parent.width - self.width) / 2; }
+                                Text {
+                                    text: root.filter != "" ? "Không có hội thoại nào khớp"
+                                        : root.folder == 5 && root.channels.length == 0 ? "Chưa có kênh nào. Kênh gom các cuộc trò chuyện và nhóm bạn chọn vào một chỗ."
+                                        : root.folder == 4 ? "Chưa lưu trữ hội thoại nào" : root.folder == 1 ? "Đã đọc hết 🎉" : "Chưa có hội thoại";
+                                    color: Theme.text2;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                                if root.folder == 5: HorizontalLayout {
+                                    alignment: center;
+                                    padding-top: 6px;
+                                    PrimaryButton { text: "Tạo kênh"; clicked => { root.act("channel-new", ""); } }
+                                }
+                            }
+                            // floating "new message" button (phones)
+                            if root.narrow: IconButton {
+                                x: parent.width - self.width - 18px;
+                                y: parent.height - self.height - 18px;
+                                size: 56px;
+                                filled: true;
+                                icon: @image-url("icons/edit.svg");
+                                icon-size: 24px;
+                                drop-shadow-blur: 8px;
+                                drop-shadow-color: #00000040;
+                                clicked => { root.open-panel("contacts"); }
+                            }
+                        }
+                    }
+                }
+                if !root.narrow: Rectangle { width: 1px; background: Theme.divider; }
+
+                // ---------------------------------------------------------- conversation
+                if !root.narrow || root.show-chat: Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.chat-bg;
+
+                    if root.selected-thread == "": VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Icon { source: @image-url("icons/message.svg"); width: 56px; height: 56px; tint: Theme.text3; x: (parent.width - self.width) / 2; }
+                        Text { text: "Chọn một hội thoại để bắt đầu nhắn tin"; color: Theme.text2; horizontal-alignment: center; }
+                    }
+
+                    if root.selected-thread != "": VerticalLayout {
+                        // header
+                        Rectangle {
+                            height: Theme.bar-h + 4px;
+                            background: Theme.surface;
+                            HorizontalLayout {
+                                padding-left: root.narrow ? 2px : 12px;
+                                padding-right: 6px;
+                                spacing: 8px;
+                                if root.narrow && !root.mini: IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/back.svg"); clicked => { root.show-chat = false; root.act("close-chat", ""); } }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    if !root.mini: TouchArea { mouse-cursor: pointer; clicked => { root.open-panel("info"); } }
+                                    // Mini chat: the header moves the window.
+                                    if root.mini: TouchArea {
+                                        pointer-event(e) => {
+                                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.mini-drag(); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        Avatar {
+                                            y: (parent.height - self.height) / 2;
+                                            size: 40px;
+                                            initials: root.thread-initials;
+                                            tint: root.thread-color;
+                                            image: root.thread-avatar;
+                                            has-image: root.thread-has-avatar;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 1px;
+                                            HorizontalLayout {
+                                                spacing: 5px;
+                                                Text { text: root.thread-title; color: Theme.text; font-size: Theme.fs-title; font-weight: 700; overflow: elide; }
+                                                if root.thread-muted: Icon { source: @image-url("icons/bell-off.svg"); width: 14px; height: 14px; y: 4px; tint: Theme.text3; }
+                                            }
+                                            Text {
+                                                text: root.thread-subtitle;
+                                                color: root.thread-typing ? Theme.accent : Theme.text2;
+                                                font-size: Theme.fs-small;
+                                                font-italic: root.thread-typing;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                }
+                                if !root.thread-is-group: IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/phone.svg"); enabled: root.call-phase == "" || root.call-phase == "ended"; clicked => { root.act("call", "voice"); } }
+                                if !root.mini: IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/search.svg"); clicked => { root.search-in-thread = true; root.open-panel("search"); } }
+                                IconButton { y: (parent.height - self.height) / 2; icon: root.thread-is-group ? @image-url("icons/users.svg") : @image-url("icons/info.svg"); clicked => { root.open-panel("info"); } }
+                                if root.mini: IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/expand.svg"); icon-size: 19px; clicked => { root.mini-expand(); } }
+                                if root.mini: IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/close.svg"); clicked => { root.mini-close(); } }
+                            }
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.divider; }
+                        }
+
+                        // pinned message banner
+                        if root.pinned-count > 0: Rectangle {
+                            height: 46px;
+                            background: Theme.surface;
+                            TouchArea { mouse-cursor: pointer; clicked => { root.open-panel("pinned"); } }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                Rectangle { width: 3px; height: 30px; y: 8px; border-radius: 1.5px; background: Theme.accent; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: root.pinned-count > 1 ? "Tin ghim (" + root.pinned-count + ")" : "Tin ghim"; color: Theme.accent; font-size: 12px; font-weight: 700; }
+                                    Text { text: root.pinned-text; color: Theme.text; font-size: 13px; overflow: elide; }
+                                }
+                                Icon { source: @image-url("icons/pin.svg"); width: 18px; height: 18px; y: 14px; tint: Theme.text3; }
+                            }
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.divider; }
+                        }
+
+                        // messages
+                        Rectangle {
+                            vertical-stretch: 1;
+                            msg-list := ListView {
+                                property <int> tick: root.scroll-tick;
+                                property <int> jtick: root.jump-tick;
+                                property <bool> at-bottom: self.content-y <= self.visible-height - self.content-height + 120px;
+                                changed tick => {
+                                    self.content-y = min(0px, self.visible-height - self.content-height);
+                                }
+                                changed jtick => {
+                                    self.content-y = max(min(0px, self.visible-height - self.content-height),
+                                        min(0px, -(self.content-height * root.jump-fraction) + (root.jump-center ? self.visible-height / 3 : 0px)));
+                                }
+                                changed at-bottom => { root.scrolled-bottom(self.at-bottom); }
+                                changed content-y => {
+                                    if (self.content-y > -40px && root.has-more && !root.loading && root.messages.length > 0) {
+                                        root.load-older();
+                                    }
+                                }
+                                for m in root.messages: Bubble {
+                                    m: m;
+                                    group: root.thread-is-group;
+                                    bubble-max: min(560px, msg-list.visible-width * (root.narrow ? 0.84 : 0.72));
+                                    open-media => { root.open-media(m.id); }
+                                    open-link => { root.open-link(m.link-url); }
+                                    menu => { root.message-menu(m.id); }
+                                    open-reply => { root.jump-to(m.id); }
+                                    react(e) => { root.react(m.id, e); }
+                                    double-tap => { root.react(m.id, "❤️"); }
+                                    open-sender => { root.open-sender(m.id); }
+                                    reveal => { root.reveal-recalled(m.id); }
+                                    open-poll => { root.open-poll(m.poll-id); }
+                                    menu-at(x, y) => { root.menu-x = x; root.menu-y = y; }
+                                }
+                            }
+                            if root.loading: LoadingBar { y: 0; width: parent.width; }
+                            if root.loading && root.messages.length == 0: Spinner { indeterminate: true; width: 34px; height: 34px; }
+                            if !root.loading && root.messages.length == 0: Text { text: "Chưa có tin nhắn. Gửi lời chào 👋"; color: Theme.text2; }
+                            // jump to newest
+                            if !msg-list.at-bottom: Rectangle {
+                                x: parent.width - self.width - 14px;
+                                y: parent.height - self.height - 14px;
+                                width: 46px;
+                                height: 46px;
+                                border-radius: 23px;
+                                background: Theme.raised;
+                                drop-shadow-blur: 8px;
+                                drop-shadow-color: #00000033;
+                                TouchArea { mouse-cursor: pointer; clicked => { root.act("scroll-bottom", ""); } }
+                                Icon { source: @image-url("icons/down.svg"); tint: Theme.text2; }
+                                if root.new-below > 0: Badge { x: (parent.width - self.width) / 2; y: -10px; count: root.new-below; }
+                            }
+                        }
+
+                        // mention suggestions
+                        if root.mention-items.length > 0: Rectangle {
+                            height: min(4, root.mention-items.length) * 52px;
+                            background: Theme.surface;
+                            Rectangle { y: 0; height: 1px; background: Theme.divider; }
+                            ListView {
+                                for c in root.mention-items: ContactRow {
+                                    item: c;
+                                    height: 52px;
+                                    clicked => { root.pick-mention(c.id); }
+                                }
+                            }
+                        }
+
+                        // reply bar
+                        if root.replying: Rectangle {
+                            height: 50px;
+                            background: Theme.surface;
+                            Rectangle { y: 0; height: 1px; background: Theme.divider; }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 6px;
+                                spacing: 10px;
+                                Icon { source: @image-url("icons/reply.svg"); y: (parent.height - self.height) / 2; tint: Theme.accent; }
+                                Rectangle { width: 2px; height: 32px; y: 9px; background: Theme.accent; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: "Trả lời " + root.reply-name; color: Theme.accent; font-size: 12px; font-weight: 700; overflow: elide; }
+                                    Text { text: root.reply-text; color: Theme.text2; font-size: 13px; overflow: elide; }
+                                }
+                                IconButton { y: (parent.height - self.height) / 2; icon: @image-url("icons/close.svg"); clicked => { root.cancel-reply(); } }
+                            }
+                        }
+
+                        // pasted images / copied files waiting to be sent with the next message
+                        if root.can-send && root.staged.length > 0: Rectangle {
+                            height: 84px;
+                            background: Theme.surface;
+                            Rectangle { y: 0; height: 1px; background: Theme.divider; }
+                            Flickable {
+                                content-width: staged-row.preferred-width;
+                                staged-row := HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 10px;
+                                    alignment: start;
+                                    for f[i] in root.staged: Rectangle {
+                                        width: 64px;
+                                        height: 64px;
+                                        border-radius: 10px;
+                                        background: Theme.surface2;
+                                        clip: true;
+                                        if f.is-image: Image { width: parent.width; height: parent.height; source: f.image; image-fit: cover; }
+                                        if !f.is-image: VerticalLayout {
+                                            padding: 6px;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Icon { source: @image-url("icons/file.svg"); width: 22px; height: 22px; x: (parent.width - self.width) / 2; tint: Theme.accent; }
+                                            Text { text: f.name; font-size: 10px; color: Theme.text2; overflow: elide; horizontal-alignment: center; }
+                                        }
+                                        Rectangle {
+                                            x: parent.width - 22px;
+                                            y: 2px;
+                                            width: 20px;
+                                            height: 20px;
+                                            border-radius: 10px;
+                                            background: #000000a0;
+                                            Icon { source: @image-url("icons/close.svg"); width: 12px; height: 12px; tint: white; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.unstage(i); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // composer
+                        if !root.can-send: Rectangle {
+                            height: 52px;
+                            background: Theme.surface;
+                            Text { text: "Chỉ trưởng/phó nhóm được gửi tin trong nhóm này"; color: Theme.text2; font-size: Theme.fs-small; }
+                        }
+                        if root.can-send: Rectangle {
+                            background: Theme.surface;
+                            height: composer.preferred-height;
+                            Rectangle { y: 0; height: 1px; background: Theme.divider; }
+                            composer := HorizontalLayout {
+                                padding: 6px;
+                                padding-left: 4px;
+                                spacing: 2px;
+                                alignment: stretch;
+                                IconButton {
+                                    y: parent.height - self.height - 6px;
+                                    icon: @image-url("icons/attach.svg");
+                                    clicked => { root.attach(); }
+                                }
+                                if root.can-snip: IconButton {
+                                    y: parent.height - self.height - 6px;
+                                    icon: @image-url("icons/scissors.svg");
+                                    clicked => { root.sheet = "snip"; }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: min(140px, max(42px, input.preferred-height + 20px));
+                                    border-radius: 21px;
+                                    background: Theme.surface2;
+                                    // Android keyboards keep the word being typed as a composition
+                                    // outside `draft`: hide the hint while typing on phones.
+                                    if root.draft == "" && !(Theme.mobile && input.has-focus): Text {
+                                        x: 14px;
+                                        text: "Tin nhắn";
+                                        color: Theme.text3;
+                                        font-size: Theme.fs + 1px;
+                                        height: 42px;
+                                        vertical-alignment: center;
+                                    }
+                                    input-keys := FocusScope {
+                                        x: 14px;
+                                        width: parent.width - 52px;
+                                        y: 10px;
+                                        height: parent.height - 20px;
+                                        // Send, including the word still being composed: on Android the
+                                        // TextInput only commits the keyboard's composition on focus-out.
+                                        function send-draft() {
+                                            if (Theme.mobile && input.has-focus) {
+                                                input.clear-focus();
+                                                input.focus();
+                                            }
+                                            if (root.draft != "" || root.staged.length > 0) { root.send(root.draft); }
+                                        }
+                                        capture-key-pressed(e) => {
+                                            if (!Theme.mobile && e.text == Key.Return && !e.modifiers.shift && !e.modifiers.control) {
+                                                self.send-draft();
+                                                return accept;
+                                            }
+                                            // Ctrl+V: images and files go to the tray above; text pastes as usual
+                                            if (!Theme.mobile && e.modifiers.control && (e.text == "v" || e.text == "V")) {
+                                                if (root.paste()) { return accept; }
+                                            }
+                                            reject
+                                        }
+                                        Flickable {
+                                            content-height: max(self.height, input.preferred-height);
+                                            input := TextInput {
+                                                width: parent.width;
+                                                text <=> root.draft;
+                                                single-line: false;
+                                                wrap: word-wrap;
+                                                color: Theme.text;
+                                                font-size: Theme.fs + 1px;
+                                                selection-background-color: Theme.accent.with-alpha(0.35);
+                                                edited => { root.typing(self.text); }
+                                            }
+                                        }
+                                    }
+                                    IconButton {
+                                        x: parent.width - self.width - 2px;
+                                        y: parent.height - self.height - 2px;
+                                        size: 38px;
+                                        icon: root.show-stickers ? @image-url("icons/close.svg") : @image-url("icons/smile.svg");
+                                        tint: root.show-stickers ? Theme.accent : Theme.text2;
+                                        clicked => { root.show-stickers = !root.show-stickers; root.act("stickers", root.show-stickers ? "open" : "close"); }
+                                    }
+                                }
+                                IconButton {
+                                    y: parent.height - self.height - 6px;
+                                    size: Theme.mobile ? 46px : 42px;
+                                    filled: root.draft != "" || root.staged.length > 0 || (Theme.mobile && input.has-focus);
+                                    icon: @image-url("icons/send.svg");
+                                    tint: Theme.accent;
+                                    icon-size: 20px;
+                                    // phones: the draft may still be a composition (see send-draft)
+                                    enabled: root.draft != "" || root.staged.length > 0 || (Theme.mobile && input.has-focus);
+                                    clicked => { input-keys.send-draft(); }
+                                }
+                            }
+                        }
+
+                        // sticker panel
+                        if root.show-stickers && root.can-send: Rectangle {
+                            height: Theme.mobile ? 300px : 280px;
+                            background: Theme.surface;
+                            Rectangle { y: 0; height: 1px; background: Theme.divider; }
+                            VerticalLayout {
+                                padding-top: 6px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    SearchField {
+                                        height: 36px;
+                                        placeholder: "Tìm nhãn dán (ví dụ: vui, buồn, ok)";
+                                        accepted(t) => { root.sticker-search(t); }
+                                    }
+                                }
+                                Flickable {
+                                    height: 44px;
+                                    content-width: packs.preferred-width;
+                                    packs := HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 4px;
+                                        alignment: start;
+                                        for p in root.sticker-packs: Rectangle {
+                                            width: 44px;
+                                            height: 40px;
+                                            y: 2px;
+                                            border-radius: 10px;
+                                            background: p.id == root.sticker-pack ? Theme.accent-soft : pk.has-hover ? Theme.hover : transparent;
+                                            pk := TouchArea { mouse-cursor: pointer; clicked => { root.sticker-pack = p.id; root.choose-pack(p.id); } }
+                                            if p.has-icon: Image { source: p.icon; width: 30px; height: 30px; image-fit: contain; }
+                                            if !p.has-icon: Text { text: "⭐"; font-size: 18px; }
+                                        }
+                                    }
+                                }
+                                sgrid := Rectangle {
+                                    vertical-stretch: 1;
+                                    property <int> cols: max(4, floor(self.width / 84px));
+                                    property <length> cell: self.width / self.cols;
+                                    Flickable {
+                                        content-height: ceil(root.stickers.length / sgrid.cols) * sgrid.cell;
+                                        for s[i] in root.stickers: Rectangle {
+                                            x: mod(i, sgrid.cols) * sgrid.cell;
+                                            y: floor(i / sgrid.cols) * sgrid.cell;
+                                            width: sgrid.cell;
+                                            height: sgrid.cell;
+                                            border-radius: 12px;
+                                            background: st.has-hover ? Theme.hover : transparent;
+                                            st := TouchArea { mouse-cursor: pointer; clicked => { root.send-sticker(s.id, s.cate); } }
+                                            if s.loaded: Image { source: s.image; width: parent.width - 14px; height: parent.height - 14px; image-fit: contain; }
+                                            if !s.loaded: Rectangle { width: 40%; height: 40%; border-radius: 8px; background: Theme.surface2; }
+                                        }
+                                    }
+                                    if root.stickers-loading: Spinner { indeterminate: true; width: 28px; height: 28px; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================== panels
+            if root.panel == "contacts" || root.panel == "new-group" || root.panel == "add-members" || root.panel == "forward" || root.panel == "channel-edit": Page {
+                narrow: root.narrow;
+                title: root.panel == "contacts" ? "Tin nhắn mới" : root.panel == "new-group" ? "Tạo nhóm mới" : root.panel == "add-members" ? "Thêm thành viên" : root.panel == "channel-edit" ? "# " + root.channel-edit-name : "Chuyển tiếp tới";
+                subtitle: root.panel == "channel-edit" ? root.selected-count + " hội thoại trong kênh" : root.panel != "contacts" && root.selected-count > 0 ? "Đã chọn " + root.selected-count : "";
+                has-action: root.panel == "channel-edit" || (root.panel != "contacts" && root.selected-count > 0);
+                action-icon: @image-url("icons/check.svg");
+                busy: root.contacts-loading;
+                close => { root.close-panel(); }
+                action => { root.confirm-contacts(); }
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    if root.panel == "new-group": HorizontalLayout {
+                        padding: 14px;
+                        padding-bottom: 4px;
+                        FormField { label: "Tên nhóm"; text <=> root.group-name-input; placeholder: "Đặt tên cho nhóm (không bắt buộc)"; }
+                    }
+                    HorizontalLayout {
+                        padding: 12px;
+                        SearchField {
+                            text <=> root.contact-filter;
+                            placeholder: root.panel == "contacts" ? "Tìm bạn bè, nhóm hoặc số điện thoại" : root.panel == "channel-edit" ? "Tìm hội thoại, bạn bè, nhóm" : "Tìm bạn bè";
+                            edited(t) => { root.contact-filter-changed(t); }
+                            accepted(t) => { root.find-phone(t); }
+                        }
+                    }
+                    if root.panel == "contacts": VerticalLayout {
+                        MenuRow { icon: @image-url("icons/users.svg"); text: "Tạo nhóm mới"; chevron: true; clicked => { root.open-panel("new-group"); } }
+                        MenuRow { icon: @image-url("icons/phone.svg"); text: "Tìm theo số điện thoại"; detail: "nhập số rồi Enter"; clicked => { root.find-phone(root.contact-filter); } }
+                        Divider { }
+                    }
+                    if root.panel == "channel-edit": VerticalLayout {
+                        MenuRow { icon: @image-url("icons/edit.svg"); text: "Đổi tên kênh"; clicked => { root.act("channel-rename", ""); } }
+                        ToggleRow { text: "Hiện nhóm trước cá nhân"; checked: root.channel-edit-groups-first; toggled(v) => { root.act("channel-groups-first", v ? "on" : "off"); } }
+                        MenuRow { icon: @image-url("icons/trash.svg"); text: "Xóa kênh"; danger: true; clicked => { root.act("channel-delete", ""); } }
+                        Divider { }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        ListView {
+                            for c in root.contacts: ContactRow {
+                                item: c;
+                                selectable: root.panel != "contacts";
+                                clicked => { root.contact-clicked(c.id); }
+                            }
+                        }
+                        if root.contacts.length == 0 && !root.contacts-loading: Text { text: "Không có kết quả"; color: Theme.text2; }
+                    }
+                    if root.panel == "channel-edit" || (root.panel != "contacts" && root.selected-count > 0): HorizontalLayout {
+                        padding: 12px;
+                        PrimaryButton {
+                            text: root.panel == "channel-edit" ? "Lưu kênh" : root.panel == "new-group" ? "Tạo nhóm (" + root.selected-count + ")" : root.panel == "add-members" ? "Thêm " + root.selected-count + " người" : "Gửi tới " + root.selected-count + " nơi";
+                            clicked => { root.confirm-contacts(); }
+                        }
+                    }
+                }
+            }
+
+            if root.panel == "info": Page {
+                narrow: root.narrow;
+                title: root.thread-is-group ? "Thông tin nhóm" : "Thông tin hội thoại";
+                busy: root.group-loading;
+                close => { root.close-panel(); }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: info-col.preferred-height;
+                    info-col := VerticalLayout {
+                        width: parent.width;
+                        // hero
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 8px;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                Avatar {
+                                    size: 88px;
+                                    initials: root.thread-is-group ? root.group-initials : root.thread-initials;
+                                    tint: root.thread-is-group ? root.group-color : root.thread-color;
+                                    image: root.thread-is-group ? root.group-avatar : root.thread-avatar;
+                                    has-image: root.thread-is-group ? root.group-has-avatar : root.thread-has-avatar;
+                                }
+                            }
+                            Text {
+                                text: root.thread-is-group && root.group-name != "" ? root.group-name : root.thread-title;
+                                color: Theme.text;
+                                font-size: 20px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.thread-is-group ? (root.group-count > 0 ? root.group-count + " thành viên" : "Nhóm") : "Trò chuyện cá nhân";
+                                color: Theme.text2;
+                                horizontal-alignment: center;
+                            }
+                            if root.group-desc != "" && root.thread-is-group: Text { text: root.group-desc; color: Theme.text2; wrap: word-wrap; horizontal-alignment: center; }
+                        }
+                        // quick actions
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 18px;
+                            padding-bottom: 12px;
+                            for a in [
+                                { id: "mute", label: root.thread-muted ? "Bật thông báo" : "Tắt thông báo", icon: root.thread-muted ? @image-url("icons/bell.svg") : @image-url("icons/bell-off.svg") },
+                                { id: "search", label: "Tìm tin", icon: @image-url("icons/search.svg") },
+                                { id: "pinned", label: "Tin ghim", icon: @image-url("icons/pin.svg") },
+                            ]: VerticalLayout {
+                                spacing: 6px;
+                                width: 84px;
+                                Rectangle {
+                                    height: 48px;
+                                    width: 48px;
+                                    x: (parent.width - self.width) / 2;
+                                    border-radius: 24px;
+                                    background: qa.pressed ? Theme.pressed : Theme.surface2;
+                                    qa := TouchArea { mouse-cursor: pointer; clicked => { root.act("info-" + a.id, ""); } }
+                                    Icon { source: a.icon; tint: Theme.accent; }
+                                }
+                                Text { text: a.label; color: Theme.text2; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
+                            }
+                        }
+                        Rectangle { height: 8px; background: Theme.chat-bg; }
+
+                        if root.thread-is-group: VerticalLayout {
+                            MenuRow { icon: @image-url("icons/poll.svg"); text: "Tạo bình chọn"; clicked => { root.act("poll-new", ""); } }
+                            if root.my-role != "member": MenuRow { icon: @image-url("icons/user-plus.svg"); text: "Thêm thành viên"; clicked => { root.open-panel("add-members"); } }
+                            if root.my-role == "member": MenuRow { icon: @image-url("icons/user-plus.svg"); text: "Mời thêm bạn bè vào nhóm"; clicked => { root.open-panel("add-members"); } }
+                            if root.my-role != "member" || !root.group-settings[0]: MenuRow { icon: @image-url("icons/edit.svg"); text: "Đổi tên nhóm"; clicked => { root.act("rename-group", ""); } }
+                            MenuRow {
+                                icon: @image-url("icons/link.svg");
+                                text: root.group-link != "" ? "Link tham gia nhóm" : "Link tham gia (đang tắt)";
+                                detail: root.group-link != "" ? "chạm để sao chép" : "";
+                                clicked => { root.act("group-link", ""); }
+                            }
+                            if root.my-role != "member": VerticalLayout {
+                                Rectangle { height: 8px; background: Theme.chat-bg; }
+                                SectionHeader { text: "Quyền trong nhóm"; }
+                                ToggleRow { text: "Chỉ trưởng/phó nhóm được gửi tin"; detail: "Biến nhóm thành kênh thông báo"; checked: root.group-settings[7]; toggled(v) => { root.group-setting(7, v); } }
+                                ToggleRow { text: "Chỉ trưởng/phó nhóm đổi tên, ảnh đại diện"; checked: root.group-settings[0]; toggled(v) => { root.group-setting(0, v); } }
+                                ToggleRow { text: "Chỉ trưởng/phó nhóm ghim tin, ghi chú, bình chọn"; checked: root.group-settings[2]; toggled(v) => { root.group-setting(2, v); } }
+                                ToggleRow { text: "Duyệt thành viên mới"; checked: root.group-settings[4]; toggled(v) => { root.group-setting(4, v); } }
+                                ToggleRow { text: "Thành viên mới đọc được tin gần nhất"; checked: root.group-settings[3]; toggled(v) => { root.group-setting(3, v); } }
+                                ToggleRow { text: "Đánh dấu tin của trưởng/phó nhóm"; checked: root.group-settings[1]; toggled(v) => { root.group-setting(1, v); } }
+                                ToggleRow { text: "Không cho thành viên tạo ghi chú"; checked: root.group-settings[5]; toggled(v) => { root.group-setting(5, v); } }
+                                ToggleRow { text: "Không cho thành viên tạo bình chọn"; checked: root.group-settings[6]; toggled(v) => { root.group-setting(6, v); } }
+                                ToggleRow { text: "Ẩn danh sách thành viên"; checked: root.group-settings[8]; toggled(v) => { root.group-setting(8, v); } }
+                            }
+                            Rectangle { height: 8px; background: Theme.chat-bg; }
+                            SectionHeader { text: root.group-count > 0 ? "Thành viên (" + root.group-count + ")" : "Thành viên"; }
+                            for c in root.group-members: ContactRow {
+                                item: c;
+                                clicked => { root.member-clicked(c.id); }
+                                menu => { root.member-clicked(c.id); }
+                            }
+                            if root.group-members.length == 0 && root.group-loading: HorizontalLayout { alignment: center; padding: 16px; Spinner { indeterminate: true; width: 26px; height: 26px; } }
+                        }
+                        Rectangle { height: 8px; background: Theme.chat-bg; }
+                        MenuRow { icon: @image-url("icons/pin.svg"); text: root.menu-thread-pinned ? "Bỏ ghim hội thoại" : "Ghim hội thoại"; clicked => { root.act("thread-pin", root.selected-thread); } }
+                        MenuRow { icon: @image-url("icons/archive.svg"); text: root.menu-thread-archived ? "Bỏ lưu trữ" : "Lưu trữ hội thoại"; clicked => { root.act("thread-archive", root.selected-thread); } }
+                        MenuRow { icon: @image-url("icons/trash.svg"); text: "Xóa lịch sử trò chuyện"; danger: true; clicked => { root.act("thread-delete", root.selected-thread); } }
+                        if root.thread-is-group: MenuRow { icon: @image-url("icons/logout.svg"); text: "Rời nhóm"; danger: true; clicked => { root.act("leave-group", ""); } }
+                        if root.thread-is-group && root.my-role == "owner": MenuRow { icon: @image-url("icons/trash.svg"); text: "Giải tán nhóm"; danger: true; clicked => { root.act("disband-group", ""); } }
+                        Rectangle { height: 24px; }
+                    }
+                }
+            }
+
+            if root.panel == "search" || root.panel == "pinned": Page {
+                narrow: root.narrow;
+                title: root.panel == "pinned" ? "Tin nhắn đã ghim" : root.search-in-thread ? "Tìm trong " + root.thread-title : "Tìm tin nhắn";
+                busy: root.search-loading;
+                close => { root.close-panel(); }
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    if root.panel == "search": VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        SearchField {
+                            text <=> root.search-query;
+                            placeholder: "Nhập từ khóa (không cần dấu)";
+                            edited(t) => { root.search-changed(t); }
+                            accepted(t) => { root.search-changed(t); }
+                        }
+                        if root.selected-thread != "": HorizontalLayout {
+                            spacing: 8px;
+                            Chip { text: "Mọi hội thoại"; active: !root.search-in-thread; clicked => { root.search-in-thread = false; root.search-changed(root.search-query); } }
+                            Chip { text: "Hội thoại này"; active: root.search-in-thread; clicked => { root.search-in-thread = true; root.search-changed(root.search-query); } }
+                            Rectangle { }
+                        }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        ListView {
+                            for r in root.search-results: SearchRow {
+                                item: r;
+                                clicked => { root.search-open(r.id, r.thread); }
+                            }
+                        }
+                        if root.search-results.length == 0 && !root.search-loading: Text {
+                            text: root.panel == "pinned" ? "Chưa có tin nào được ghim" : root.search-query == "" ? "Tìm theo nội dung, tên tệp, tiêu đề liên kết" : "Không tìm thấy";
+                            color: Theme.text2;
+                        }
+                    }
+                }
+            }
+
+            if root.panel == "settings": Page {
+                narrow: root.narrow;
+                title: "Cài đặt";
+                close => { root.close-panel(); }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: set-col.preferred-height;
+                    set-col := VerticalLayout {
+                        width: parent.width;
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 14px;
+                            Avatar { size: 64px; initials: root.account-initials; image: root.account-avatar; has-image: root.account-has-avatar; online: root.conn-ok; }
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: root.account-name != "" ? root.account-name : "Tài khoản Zalo"; color: Theme.text; font-size: 19px; font-weight: 700; }
+                                Text { text: root.conn-text; color: root.conn-ok ? Theme.success : Theme.warning; font-size: Theme.fs-small; wrap: word-wrap; }
+                            }
+                        }
+                        Rectangle { height: 8px; background: Theme.chat-bg; }
+                        SectionHeader { text: "Thông báo"; }
+                        // the system blocks us: say why and help turn it back on
+                        if root.notify-block != "": Rectangle {
+                            height: blk.preferred-height;
+                            background: Theme.danger.with-alpha(0.10);
+                            blk := HorizontalLayout {
+                                padding: 12px;
+                                padding-left: 18px;
+                                spacing: 12px;
+                                Icon { source: @image-url("icons/bell-off.svg"); width: 22px; height: 22px; y: (parent.height - self.height) / 2; tint: Theme.danger; }
+                                Text { text: root.notify-block; color: Theme.text; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                                PrimaryButton { y: (parent.height - self.height) / 2; text: "Mở cài đặt"; clicked => { root.setting("fix", ""); } }
+                            }
+                        }
+                        ToggleRow { text: "Thông báo tin nhắn mới"; checked: root.notify-enabled; toggled(v) => { root.setting("notify", v ? "on" : "off"); } }
+                        ToggleRow { enabled: root.notify-enabled; text: "Hiện nội dung tin nhắn"; detail: root.notify-preview ? "" : "Chỉ hiện tên hội thoại và \"Tin nhắn mới\""; checked: root.notify-preview; toggled(v) => { root.setting("preview", v ? "on" : "off"); } }
+                        ToggleRow { enabled: root.notify-enabled; text: "Âm thanh"; checked: root.notify-sound; toggled(v) => { root.setting("sound", v ? "on" : "off"); } }
+                        MenuRow {
+                            icon: @image-url("icons/users.svg");
+                            text: "Tin nhắn nhóm";
+                            detail: ["Mọi tin", "Chỉ khi nhắc đến tôi", "Tắt"][root.notify-groups];
+                            chevron: true;
+                            clicked => { root.sheet = "notify-groups"; }
+                        }
+                        if !Theme.mobile: ToggleRow { enabled: root.notify-enabled; text: "Báo cả khi đang mở cửa sổ Schat"; detail: root.notify-focused ? "" : "Chỉ báo khi Schat chạy nền hoặc dưới khay"; checked: root.notify-focused; toggled(v) => { root.setting("focused", v ? "on" : "off"); } }
+                        MenuRow {
+                            icon: @image-url("icons/clock.svg");
+                            text: root.notify-paused != "" ? root.notify-paused : "Tạm tắt thông báo";
+                            detail: root.notify-paused != "" ? "Bật lại" : "";
+                            chevron: root.notify-paused == "";
+                            clicked => { if (root.notify-paused != "") { root.setting("snooze", "0"); } else { root.sheet = "snooze"; } }
+                        }
+                        MenuRow { icon: @image-url("icons/bell.svg"); text: "Gửi thông báo thử"; clicked => { root.setting("test", ""); } }
+                        MenuRow { icon: @image-url("icons/settings.svg"); text: "Cài đặt thông báo của hệ thống"; detail: Theme.mobile ? "Android" : "Windows: Không làm phiền, ứng dụng ưu tiên"; chevron: true; clicked => { root.setting("fix", ""); } }
+                        Rectangle { height: 8px; background: Theme.chat-bg; }
+                        SectionHeader { text: "Chung"; }
+                        ToggleRow { text: "Chế độ tối"; checked: Theme.dark; toggled(v) => { Theme.dark = v; Palette.color-scheme = v ? ColorScheme.dark : ColorScheme.light; root.dark-changed(v); } }
+                        if Theme.mobile: MenuRow {
+                            icon: @image-url("icons/shield.svg");
+                            text: "Chạy nền không giới hạn";
+                            detail: root.battery-ok ? "Đã cho phép" : "Nên bật để không mất kết nối";
+                            chevron: !root.battery-ok;
+                            clicked => { root.setting("battery", ""); }
+                        }
+                        if root.bubbles-available: ToggleRow { text: "Bong bóng chat"; detail: root.bubbles-detail; checked: root.bubbles-on; toggled(v) => { root.setting("bubbles", v ? "on" : "off"); } }
+                        if root.autostart-available: ToggleRow { text: "Khởi động cùng Windows"; detail: "Chạy ẩn dưới khay để luôn nhận thông báo"; checked: root.autostart; toggled(v) => { root.setting("autostart", v ? "on" : "off"); } }
+                        Rectangle { height: 8px; background: Theme.chat-bg; }
+                        SectionHeader { text: "Kênh"; }
+                        MenuRow { icon: @image-url("icons/hash.svg"); text: "Quản lý kênh"; detail: root.channels.length == 0 ? "Gom hội thoại, nhóm vào kênh" : root.channels.length + " kênh"; chevron: true; clicked => { root.open-panel("channels"); } }
+                        Rectangle { height: 8px; background: Theme.chat-bg; }
+                        SectionHeader { text: "Kết nối"; }
+                        MenuRow { icon: @image-url("icons/server.svg"); text: "Server"; detail: root.setup-server; }
+                        MenuRow { icon: @image-url("icons/download.svg"); text: root.update-state != "" ? "Cập nhật lên " + root.update-version : "Kiểm tra cập nhật"; detail: "Đang dùng " + root.app-version; clicked => { root.act(root.update-state == "available" ? "update-install" : "update-check", ""); } }
+                        MenuRow { icon: @image-url("icons/logout.svg"); text: "Đổi server hoặc mã thiết bị"; danger: true; clicked => { root.reset-setup(); } }
+                        Rectangle { height: 8px; background: Theme.chat-bg; }
+                        Text { text: "Schat " + root.app-version + " · chỉ nói chuyện với server riêng qua Tailscale"; color: Theme.text3; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; height: 48px; vertical-alignment: center; }
+                    }
+                }
+            }
+
+            // ---- poll: a card (desktop) / a full page (phone)
+            if root.panel == "poll": Rectangle {
+                background: Theme.scrim;
+                TouchArea { clicked => { root.close-panel(); } }
+                property <length> card-w: root.narrow ? self.width : min(self.width - 48px, 520px);
+                property <length> card-h: root.narrow ? self.height : min(self.height - 48px, poll-body.preferred-height + poll-foot.preferred-height + 1px);
+                Rectangle {
+                    x: (parent.width - parent.card-w) / 2;
+                    y: (parent.height - parent.card-h) / 2;
+                    width: parent.card-w;
+                    height: parent.card-h;
+                    border-radius: root.narrow ? 0 : 18px;
+                    background: Theme.raised;
+                    drop-shadow-blur: root.narrow ? 0 : 30px;
+                    drop-shadow-color: #00000050;
+                    clip: true;
+                    TouchArea { }
+                    VerticalLayout {
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-height: poll-body.preferred-height;
+                            poll-body := VerticalLayout {
+                                padding: 20px;
+                                padding-top: 16px;
+                                spacing: 14px;
+                                // header
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Rectangle {
+                                        width: 44px;
+                                        height: 44px;
+                                        border-radius: 14px;
+                                        background: @linear-gradient(135deg, #4f8bff 0%, #7b5cff 100%);
+                                        Icon { source: @image-url("icons/poll.svg"); width: 24px; height: 24px; tint: white; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: root.poll-closed ? "BÌNH CHỌN · ĐÃ KHÓA" : "BÌNH CHỌN"; color: root.poll-closed ? Theme.danger : Theme.accent; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; }
+                                        Text { text: root.poll-question; color: Theme.text; font-size: 18px; font-weight: 700; wrap: word-wrap; }
+                                    }
+                                    IconButton { size: 34px; icon-size: 18px; icon: @image-url("icons/close.svg"); clicked => { root.close-panel(); } }
+                                }
+                                // facts
+                                if root.poll-meta != "": Text { text: root.poll-meta; color: Theme.text2; font-size: Theme.fs-small; wrap: word-wrap; }
+                                if root.poll-busy && root.poll-options.length == 0: HorizontalLayout {
+                                    alignment: center;
+                                    padding: 24px;
+                                    Spinner { indeterminate: true; width: 30px; height: 30px; }
+                                }
+                                // options
+                                for o in root.poll-options: Rectangle {
+                                    min-height: 52px;
+                                    border-radius: 14px;
+                                    background: Theme.surface2;
+                                    border-width: o.selected ? 2px : 1px;
+                                    border-color: o.selected ? Theme.accent : Theme.divider;
+                                    clip: true;
+                                    // results bar
+                                    Rectangle {
+                                        x: 0;
+                                        y: 0;
+                                        height: parent.height;
+                                        width: parent.width * o.share;
+                                        background: o.mine ? Theme.accent.with-alpha(0.22) : Theme.accent.with-alpha(0.10);
+                                        animate width { duration: 300ms; easing: ease-out; }
+                                    }
+                                    ot := TouchArea {
+                                        enabled: !root.poll-closed;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.act("poll-toggle", o.id); }
+                                    }
+                                    if ot.has-hover && !root.poll-closed: Rectangle { x: 0; y: 0; width: parent.width; height: parent.height; background: Theme.hover; }
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-top: 11px;
+                                        padding-bottom: 11px;
+                                        spacing: 12px;
+                                        Rectangle {
+                                            width: 22px;
+                                            height: 22px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: root.poll-multi ? 7px : 11px;
+                                            border-width: 2px;
+                                            border-color: o.selected ? Theme.accent : Theme.text3;
+                                            background: o.selected ? Theme.accent : transparent;
+                                            if o.selected: Icon { source: @image-url("icons/check.svg"); width: 14px; height: 14px; tint: white; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text { text: o.content; color: Theme.text; font-size: Theme.fs + 1px; font-weight: o.mine ? 700 : 500; wrap: word-wrap; }
+                                            if o.voters != "" || o.mine: Text {
+                                                text: o.mine && o.voters == "" ? "Bạn đã chọn" : o.voters;
+                                                color: o.mine ? Theme.accent : Theme.text2;
+                                                font-size: 12px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 0px;
+                                            Text { text: round(o.share * 100) + "%"; color: o.mine ? Theme.accent : Theme.text; font-size: Theme.fs + 1px; font-weight: 800; horizontal-alignment: right; }
+                                            Text { text: o.votes + " phiếu"; color: Theme.text3; font-size: 11px; horizontal-alignment: right; }
+                                        }
+                                    }
+                                }
+                                // add an option
+                                if root.poll-can-add: Rectangle {
+                                    height: 46px;
+                                    border-radius: 14px;
+                                    border-width: 1.5px;
+                                    border-color: at.has-hover ? Theme.accent : Theme.text3.with-alpha(0.5);
+                                    background: at.has-hover ? Theme.accent.with-alpha(0.06) : transparent;
+                                    at := TouchArea { mouse-cursor: pointer; clicked => { root.act("poll-add", ""); } }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: 8px;
+                                        Icon { source: @image-url("icons/plus.svg"); width: 18px; height: 18px; y: (parent.height - self.height) / 2; tint: Theme.accent; }
+                                        Text { text: "Thêm lựa chọn"; color: Theme.accent; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.divider; }
+                        poll-foot := HorizontalLayout {
+                            padding: 14px;
+                            padding-left: 16px;
+                            spacing: 10px;
+                            if root.poll-can-end: PrimaryButton { flat: true; danger: true; text: "Khóa bình chọn"; clicked => { root.act("poll-end", ""); } }
+                            if root.poll-busy && root.poll-options.length > 0: Spinner { indeterminate: true; width: 24px; height: 24px; y: (parent.height - self.height) / 2; }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.poll-closed: Text { text: "Không thể bình chọn thêm"; color: Theme.text2; vertical-alignment: center; }
+                            if !root.poll-closed: PrimaryButton {
+                                text: root.poll-changed ? (root.poll-multi ? "Gửi bình chọn" : "Chọn") : "Đã lưu lựa chọn";
+                                enabled: root.poll-changed && !root.poll-busy;
+                                clicked => { root.act("poll-submit", ""); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.panel == "poll-new": Page {
+                narrow: root.narrow;
+                title: "Tạo bình chọn";
+                busy: root.poll-busy;
+                has-action: true;
+                action-icon: @image-url("icons/check.svg");
+                close => { root.close-panel(); }
+                action => { root.act("poll-create", ""); }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: pn-col.preferred-height;
+                    pn-col := VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        FormField { label: "Câu hỏi"; text <=> root.poll-new-question; placeholder: "Đặt câu hỏi bình chọn"; }
+                        Text { text: "Các lựa chọn"; color: Theme.text2; font-size: Theme.fs-small; font-weight: 600; }
+                        for o[i] in root.poll-new-options: FormField {
+                            text: o;
+                            placeholder: "Lựa chọn " + (i + 1);
+                            edited(t) => { root.poll-new-option(i, t); }
+                        }
+                        MenuRow { icon: @image-url("icons/plus.svg"); text: "Thêm lựa chọn"; clicked => { root.poll-new-option(root.poll-new-options.length, ""); } }
+                        ToggleRow { text: "Chọn nhiều phương án"; checked: root.poll-new-multi; toggled(v) => { root.poll-new-multi = v; } }
+                        ToggleRow { text: "Cho phép thêm phương án"; checked: root.poll-new-add; toggled(v) => { root.poll-new-add = v; } }
+                        ToggleRow { text: "Ẩn người bình chọn"; checked: root.poll-new-anon; toggled(v) => { root.poll-new-anon = v; } }
+                        ToggleRow { text: "Ghim lên đầu nhóm"; checked: root.poll-new-pin; toggled(v) => { root.poll-new-pin = v; } }
+                        PrimaryButton { text: "Tạo bình chọn"; enabled: !root.poll-busy; clicked => { root.act("poll-create", ""); } }
+                    }
+                }
+            }
+
+            if root.panel == "channels": Page {
+                narrow: root.narrow;
+                title: "Kênh";
+                subtitle: root.channels.length > 0 ? root.channels.length + " kênh" : "";
+                close => { root.close-panel(); }
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    MenuRow { icon: @image-url("icons/plus.svg"); text: "Tạo kênh mới"; clicked => { root.act("channel-new", ""); } }
+                    Divider { }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        ListView {
+                            for c in root.channels: ContactRow {
+                                item: { id: c.id, name: "# " + c.name, subtitle: c.subtitle, initials: c.initials, color: c.color };
+                                clicked => { root.act("channel-edit", c.id); }
+                            }
+                        }
+                        if root.channels.length == 0: VerticalLayout {
+                            alignment: center;
+                            padding: 24px;
+                            spacing: 8px;
+                            Icon { source: @image-url("icons/hash.svg"); width: 44px; height: 44px; tint: Theme.text3; x: (parent.width - self.width) / 2; }
+                            Text {
+                                text: "Kênh gom các cuộc trò chuyện và nhóm bạn chọn vào một chỗ, như server trên Discord. Các kênh hiện ở thẻ \"Kênh\" đầu danh sách và đồng bộ trên mọi thiết bị.";
+                                color: Theme.text2;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.panel == "gallery": Page {
+                narrow: root.narrow;
+                title: "Chọn ảnh, video";
+                subtitle: root.gallery-selected > 0 ? "Đã chọn " + root.gallery-selected : "";
+                has-action: root.gallery-selected > 0;
+                action-icon: @image-url("icons/send.svg");
+                busy: root.gallery-loading;
+                close => { root.close-panel(); }
+                action => { root.gallery-send(); }
+                ggrid := Rectangle {
+                    vertical-stretch: 1;
+                    property <int> cols: max(3, floor(self.width / 120px));
+                    property <length> cell: self.width / self.cols;
+                    Flickable {
+                        content-height: ceil(root.gallery.length / ggrid.cols) * ggrid.cell;
+                        for g[i] in root.gallery: Rectangle {
+                            x: mod(i, ggrid.cols) * ggrid.cell;
+                            y: floor(i / ggrid.cols) * ggrid.cell;
+                            width: ggrid.cell;
+                            height: ggrid.cell;
+                            Rectangle {
+                                x: 1px;
+                                y: 1px;
+                                width: parent.width - 2px;
+                                height: parent.height - 2px;
+                                background: Theme.surface2;
+                                clip: true;
+                                if g.loaded: Image { source: g.image; width: parent.width; height: parent.height; image-fit: cover; }
+                                if g.is-video: Rectangle {
+                                    x: 6px;
+                                    y: parent.height - 26px;
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: #00000080;
+                                    Icon { source: @image-url("icons/play.svg"); tint: white; width: 12px; height: 12px; }
+                                }
+                                if g.selected: Rectangle { background: Theme.accent.with-alpha(0.25); }
+                                Rectangle {
+                                    x: parent.width - 30px;
+                                    y: 6px;
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    border-width: 2px;
+                                    border-color: white;
+                                    background: g.selected ? Theme.accent : #00000040;
+                                    if g.selected: Icon { source: @image-url("icons/check.svg"); tint: white; width: 14px; height: 14px; }
+                                }
+                                TouchArea { clicked => { root.gallery-toggle(g.path); } }
+                            }
+                        }
+                    }
+                    if root.gallery.length == 0 && !root.gallery-loading: Text { text: "Không thấy ảnh nào (hoặc app chưa được cấp quyền đọc ảnh)"; color: Theme.text2; wrap: word-wrap; width: parent.width - 48px; horizontal-alignment: center; }
+                    if root.gallery-selected > 0: PrimaryButton {
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - self.height - 16px;
+                        text: "Gửi " + root.gallery-selected + " mục";
+                        clicked => { root.gallery-send(); }
+                    }
+                }
+            }
+
+            // ============================================================== sheets
+            // ---- message actions: a context menu at the pointer (desktop) / a bottom sheet (phone)
+            if root.sheet == "msg" && !root.narrow: Rectangle {
+                property <length> card-w: 250px;
+                property <length> react-h: 54px;
+                property <length> card-h: ctx-col.preferred-height;
+                // open right/below the pointer; flip up/left when there is no room
+                property <length> px: max(8px, min(root.menu-x, self.width - self.card-w - 8px));
+                property <length> py: root.menu-y + self.react-h + self.card-h + 8px > self.height
+                    ? max(8px, root.menu-y - self.react-h - self.card-h) : root.menu-y;
+                TouchArea {
+                    clicked => { root.close-sheet(); }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.close-sheet(); }
+                    }
+                }
+                // reactions, a pill above the menu
+                Rectangle {
+                    x: parent.px;
+                    y: parent.py;
+                    width: react-row.preferred-width;
+                    height: 46px;
+                    border-radius: 23px;
+                    background: Theme.raised;
+                    drop-shadow-blur: 16px;
+                    drop-shadow-offset-y: 3px;
+                    drop-shadow-color: #00000038;
+                    border-width: 1px;
+                    border-color: Theme.divider;
+                    TouchArea { }
+                    react-row := HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 2px;
+                        for e in ["❤️", "👍", "😆", "😮", "😢", "😠"]: Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            y: 4px;
+                            border-radius: 19px;
+                            background: rx.has-hover ? Theme.hover : transparent;
+                            rx := TouchArea { mouse-cursor: pointer; clicked => { root.react(root.menu-msg-id, e); } }
+                            Text { text: e; font-size: rx.has-hover ? 25px : 21px; animate font-size { duration: 90ms; } }
+                        }
+                    }
+                }
+                // the menu
+                Rectangle {
+                    x: parent.px;
+                    y: parent.py + parent.react-h;
+                    width: parent.card-w;
+                    height: parent.card-h;
+                    border-radius: 12px;
+                    background: Theme.raised;
+                    drop-shadow-blur: 22px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #00000045;
+                    border-width: 1px;
+                    border-color: Theme.divider;
+                    TouchArea { }
+                    ctx-col := VerticalLayout {
+                        padding: 6px;
+                        spacing: 1px;
+                        CtxItem { icon: @image-url("icons/reply.svg"); text: "Trả lời"; clicked => { root.act("reply", root.menu-msg-id); } }
+                        CtxItem { icon: @image-url("icons/forward.svg"); text: "Chuyển tiếp"; clicked => { root.act("forward", root.menu-msg-id); } }
+                        if root.menu-can-copy: CtxItem { icon: @image-url("icons/copy.svg"); text: "Sao chép"; hint: "Ctrl+C"; clicked => { root.act("copy", root.menu-msg-id); } }
+                        CtxItem { icon: @image-url("icons/pin.svg"); text: root.menu-pinned ? "Bỏ ghim" : "Ghim tin nhắn"; clicked => { root.act(root.menu-pinned ? "unpin" : "pin", root.menu-msg-id); } }
+                        if root.menu-has-media: CtxItem { icon: @image-url("icons/download.svg"); text: "Lưu về máy"; clicked => { root.act("save-media", root.menu-msg-id); } }
+                        Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.divider; } }
+                        if root.menu-can-recall: CtxItem { icon: @image-url("icons/undo.svg"); text: "Thu hồi"; danger: true; clicked => { root.act("recall", root.menu-msg-id); } }
+                        CtxItem { icon: @image-url("icons/trash.svg"); text: "Xóa phía tôi"; danger: true; clicked => { root.act("delete-me", root.menu-msg-id); } }
+                    }
+                }
+            }
+            if root.sheet == "msg" && root.narrow: Sheet {
+                narrow: true;
+                content-h: msg-sheet.preferred-height;
+                close => { root.close-sheet(); }
+                msg-sheet := VerticalLayout {
+                    property <int> tiles: 3 + (root.menu-can-copy ? 1 : 0) + (root.menu-has-media ? 1 : 0);
+                    property <length> tile-w: (self.width - 32px - (self.tiles - 1) * 8px) / self.tiles;
+                    spacing: 10px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    // what the menu is about
+                    HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            border-radius: 14px;
+                            background: Theme.dark ? #ffffff12 : Theme.surface2;
+                            width: min(parent.width, prev-col.preferred-width + 24px);
+                            height: prev-col.preferred-height + 16px;
+                            prev-col := VerticalLayout {
+                                x: 12px;
+                                y: 8px;
+                                width: parent.width - 24px;
+                                spacing: 2px;
+                                if root.menu-msg-sender != "": Text { text: root.menu-msg-sender; color: Theme.accent; font-size: Theme.fs-small; font-weight: 700; overflow: elide; }
+                                Text { text: root.menu-msg-preview; color: Theme.text; wrap: word-wrap; max-width: msg-sheet.width - 56px; }
+                            }
+                        }
+                    }
+                    // reactions
+                    HorizontalLayout {
+                        alignment: space-between;
+                        for e in ["❤️", "👍", "😆", "😮", "😢", "😠"]: Rectangle {
+                            width: 48px;
+                            height: 48px;
+                            border-radius: 24px;
+                            background: rp.pressed ? Theme.pressed : Theme.dark ? #ffffff12 : Theme.surface2;
+                            rp := TouchArea { clicked => { root.react(root.menu-msg-id, e); } }
+                            Text { text: e; font-size: 24px; }
+                        }
+                    }
+                    // main actions as tiles
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        ActionTile { width: msg-sheet.tile-w; icon: @image-url("icons/reply.svg"); text: "Trả lời"; clicked => { root.act("reply", root.menu-msg-id); } }
+                        ActionTile { width: msg-sheet.tile-w; icon: @image-url("icons/forward.svg"); text: "Chuyển tiếp"; clicked => { root.act("forward", root.menu-msg-id); } }
+                        if root.menu-can-copy: ActionTile { width: msg-sheet.tile-w; icon: @image-url("icons/copy.svg"); text: "Sao chép"; clicked => { root.act("copy", root.menu-msg-id); } }
+                        if root.menu-has-media: ActionTile { width: msg-sheet.tile-w; icon: @image-url("icons/download.svg"); text: "Lưu"; clicked => { root.act("save-media", root.menu-msg-id); } }
+                        ActionTile { width: msg-sheet.tile-w; icon: @image-url("icons/pin.svg"); text: root.menu-pinned ? "Bỏ ghim" : "Ghim"; clicked => { root.act(root.menu-pinned ? "unpin" : "pin", root.menu-msg-id); } }
+                    }
+                    VerticalLayout {
+                        if root.menu-can-recall: CtxItem { icon: @image-url("icons/undo.svg"); text: "Thu hồi với mọi người"; danger: true; clicked => { root.act("recall", root.menu-msg-id); } }
+                        CtxItem { icon: @image-url("icons/trash.svg"); text: "Xóa phía tôi"; danger: true; clicked => { root.act("delete-me", root.menu-msg-id); } }
+                    }
+                }
+            }
+
+            if root.sheet == "thread": Sheet {
+                narrow: root.narrow;
+                title: root.menu-thread-name;
+                content-h: (5 + (root.menu-in-channel ? 1 : 0) + (root.bubbles-available ? 1 : 0)) * (Theme.mobile ? 52px : 44px);
+                close => { root.close-sheet(); }
+                if root.menu-in-channel: MenuRow { icon: @image-url("icons/hash.svg"); text: root.menu-channel-pinned ? "Bỏ ghim trong kênh" : "Ghim trong kênh"; clicked => { root.act("channel-pin", root.menu-thread-id); } }
+                MenuRow { icon: @image-url("icons/pin.svg"); text: root.menu-thread-pinned ? "Bỏ ghim" : "Ghim lên đầu"; clicked => { root.act("thread-pin", root.menu-thread-id); } }
+                MenuRow { icon: root.menu-thread-muted ? @image-url("icons/bell.svg") : @image-url("icons/bell-off.svg"); text: root.menu-thread-muted ? "Bật thông báo" : "Tắt thông báo"; clicked => { root.act("thread-mute", root.menu-thread-id); } }
+                MenuRow { icon: @image-url("icons/unread.svg"); text: root.menu-thread-unread ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"; clicked => { root.act("thread-unread", root.menu-thread-id); } }
+                if root.bubbles-available: MenuRow { icon: @image-url("icons/message.svg"); text: root.menu-thread-bubble ? "Tắt bong bóng chat" : "Mở bong bóng chat"; clicked => { root.act("thread-bubble", root.menu-thread-id); } }
+                MenuRow { icon: @image-url("icons/archive.svg"); text: root.menu-thread-archived ? "Bỏ lưu trữ" : "Lưu trữ"; clicked => { root.act("thread-archive", root.menu-thread-id); } }
+                MenuRow { icon: @image-url("icons/trash.svg"); text: "Xóa hội thoại"; danger: true; clicked => { root.act("thread-delete", root.menu-thread-id); } }
+            }
+
+            if root.sheet == "snip": Sheet {
+                narrow: root.narrow;
+                title: "Chụp màn hình";
+                content-h: 2 * (Theme.mobile ? 52px : 44px) + 30px;
+                close => { root.close-sheet(); }
+                MenuRow { icon: @image-url("icons/scissors.svg"); text: "Chụp trong cửa sổ Schat"; detail: "tin nhắn đang xem"; clicked => { root.sheet = ""; root.snip("window"); } }
+                MenuRow { icon: @image-url("icons/monitor.svg"); text: "Chụp màn hình máy tính"; detail: "thu nhỏ Schat trước"; clicked => { root.sheet = ""; root.snip("screen"); } }
+                Text { text: "Kéo chọn vùng · Esc hủy · ảnh vào clipboard"; color: Theme.text3; font-size: 12px; horizontal-alignment: center; height: 30px; vertical-alignment: center; }
+            }
+
+            if root.sheet == "notify-groups": Sheet {
+                narrow: root.narrow;
+                title: "Thông báo tin nhắn nhóm";
+                content-h: 3 * (Theme.mobile ? 52px : 44px);
+                close => { root.close-sheet(); }
+                MenuRow { icon: root.notify-groups == 0 ? @image-url("icons/check.svg") : @image-url("icons/users.svg"); text: "Mọi tin"; clicked => { root.setting("groups", "0"); } }
+                MenuRow { icon: root.notify-groups == 1 ? @image-url("icons/check.svg") : @image-url("icons/at.svg"); text: "Chỉ khi nhắc đến tôi (@tên, @All)"; clicked => { root.setting("groups", "1"); } }
+                MenuRow { icon: root.notify-groups == 2 ? @image-url("icons/check.svg") : @image-url("icons/bell-off.svg"); text: "Tắt"; clicked => { root.setting("groups", "2"); } }
+            }
+
+            if root.sheet == "snooze": Sheet {
+                narrow: root.narrow;
+                title: "Tạm tắt thông báo";
+                content-h: 4 * (Theme.mobile ? 52px : 44px);
+                close => { root.close-sheet(); }
+                MenuRow { icon: @image-url("icons/clock.svg"); text: "Trong 1 giờ"; clicked => { root.setting("snooze", "60"); } }
+                MenuRow { icon: @image-url("icons/clock.svg"); text: "Trong 4 giờ"; clicked => { root.setting("snooze", "240"); } }
+                MenuRow { icon: @image-url("icons/clock.svg"); text: "Trong 8 giờ"; clicked => { root.setting("snooze", "480"); } }
+                MenuRow { icon: @image-url("icons/moon.svg"); text: "Đến 7 giờ sáng mai"; clicked => { root.setting("snooze", "-1"); } }
+            }
+
+            if root.sheet == "mute": Sheet {
+                narrow: root.narrow;
+                title: "Tắt thông báo";
+                content-h: 4 * (Theme.mobile ? 52px : 44px);
+                close => { root.close-sheet(); }
+                MenuRow { icon: @image-url("icons/clock.svg"); text: "Trong 1 giờ"; clicked => { root.act("mute-for", "3600"); } }
+                MenuRow { icon: @image-url("icons/clock.svg"); text: "Trong 4 giờ"; clicked => { root.act("mute-for", "14400"); } }
+                MenuRow { icon: @image-url("icons/clock.svg"); text: "Trong 24 giờ"; clicked => { root.act("mute-for", "86400"); } }
+                MenuRow { icon: @image-url("icons/bell-off.svg"); text: "Cho đến khi bật lại"; clicked => { root.act("mute-for", "0"); } }
+            }
+
+            if root.sheet == "member": Sheet {
+                narrow: root.narrow;
+                title: root.member-name;
+                content-h: (root.my-role == "owner" ? 4 : root.my-role == "admin" && root.member-role == "" ? 2 : 1) * (Theme.mobile ? 52px : 44px);
+                close => { root.close-sheet(); }
+                MenuRow { icon: @image-url("icons/message.svg"); text: "Nhắn tin riêng"; clicked => { root.act("member-chat", root.member-id); } }
+                if root.my-role == "owner" && root.member-role == "": MenuRow { icon: @image-url("icons/shield.svg"); text: "Bổ nhiệm phó nhóm"; clicked => { root.act("member-admin", root.member-id); } }
+                if root.my-role == "owner" && root.member-role == "admin": MenuRow { icon: @image-url("icons/shield.svg"); text: "Xóa quyền phó nhóm"; clicked => { root.act("member-unadmin", root.member-id); } }
+                if root.my-role == "owner" && root.member-role != "owner": MenuRow { icon: @image-url("icons/crown.svg"); text: "Chuyển quyền trưởng nhóm"; clicked => { root.act("member-owner", root.member-id); } }
+                if (root.my-role == "owner" && root.member-role != "owner") || (root.my-role == "admin" && root.member-role == ""): MenuRow { icon: @image-url("icons/user-minus.svg"); text: "Xóa khỏi nhóm"; danger: true; clicked => { root.act("member-remove", root.member-id); } }
+            }
+
+            if root.sheet == "attach": Sheet {
+                narrow: root.narrow;
+                title: "Đính kèm";
+                content-h: (root.thread-is-group ? 3 : 2) * (Theme.mobile ? 52px : 44px);
+                close => { root.close-sheet(); }
+                MenuRow { icon: @image-url("icons/image.svg"); text: "Ảnh, video trong máy"; clicked => { root.act("attach-gallery", ""); } }
+                MenuRow { icon: @image-url("icons/file.svg"); text: "Tệp tin"; clicked => { root.act("attach-file", ""); } }
+                if root.thread-is-group: MenuRow { icon: @image-url("icons/poll.svg"); text: "Tạo bình chọn"; clicked => { root.act("poll-new", ""); } }
+            }
+
+            // ============================================================== dialogs
+            if root.dialog != "": Rectangle {
+                background: Theme.scrim;
+                TouchArea { clicked => { root.dialog-cancel(); } }
+                Rectangle {
+                    width: min(root.width - 40px, 420px);
+                    height: dcol.preferred-height;
+                    background: Theme.raised;
+                    border-radius: 18px;
+                    TouchArea { }
+                    dcol := VerticalLayout {
+                        padding: 22px;
+                        padding-bottom: 14px;
+                        spacing: 12px;
+                        Text { text: root.dialog-title; color: Theme.text; font-size: 18px; font-weight: 700; wrap: word-wrap; }
+                        if root.dialog-text != "": Text { text: root.dialog-text; color: Theme.text2; wrap: word-wrap; }
+                        if root.dialog == "prompt": FormField {
+                            text <=> root.dialog-input;
+                            placeholder: root.dialog-placeholder;
+                            accepted => { root.dialog-ok(); }
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 6px;
+                            PrimaryButton { text: "Hủy"; flat: true; clicked => { root.dialog-cancel(); } }
+                            PrimaryButton { text: root.dialog-ok-label; danger: root.dialog-danger; clicked => { root.dialog-ok(); } }
+                        }
+                    }
+                }
+            }
+
+            // ============================================================== image viewer
+            if root.viewer-open: Rectangle {
+                background: #000000f0;
+                TouchArea { clicked => { root.viewer-close(); } }
+                if root.viewer-has-image: Image {
+                    source: root.viewer-image;
+                    width: parent.width;
+                    height: parent.height - 120px;
+                    y: 60px;
+                    image-fit: contain;
+                }
+                if !root.viewer-has-image: Spinner { indeterminate: true; width: 40px; height: 40px; }
+                HorizontalLayout {
+                    y: 0;
+                    height: 56px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    IconButton { icon: @image-url("icons/close.svg"); tint: white; y: 8px; clicked => { root.viewer-close(); } }
+                    Text { text: root.viewer-caption; color: white; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    IconButton { icon: @image-url("icons/download.svg"); tint: white; y: 8px; clicked => { root.viewer-save(); } }
+                }
+            }
+
+            // ============================================================== call
+            if root.call-phase != "" && !root.call-minimized: Rectangle {
+                background: @linear-gradient(170deg, #22313f 0%, #121a22 100%);
+                TouchArea { }
+                VerticalLayout {
+                    padding: 24px;
+                    padding-top: 56px;
+                    padding-bottom: 40px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Avatar {
+                            size: 112px;
+                            initials: root.call-initials;
+                            tint: root.call-color;
+                            image: root.call-avatar;
+                            has-image: root.call-has-avatar;
+                        }
+                    }
+                    Text { text: root.call-name; color: white; font-size: 24px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                    Text {
+                        text: root.call-status;
+                        color: #ffffffb0;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if root.call-video && root.call-phase == "ringing": Text {
+                        text: "Cuộc gọi video: app nghe bằng âm thanh, không có hình";
+                        color: #ffffff80;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    if root.call-phase == "ringing": HorizontalLayout {
+                        alignment: center;
+                        spacing: 64px;
+                        CallButton { icon: @image-url("icons/phone-off.svg"); label: "Từ chối"; color: #e53935; clicked => { root.act("call-answer", "no"); } }
+                        CallButton { icon: @image-url("icons/phone.svg"); label: "Nghe"; color: #43a047; clicked => { root.act("call-answer", "yes"); } }
+                    }
+                    if root.call-phase != "ringing" && root.call-phase != "ended": HorizontalLayout {
+                        alignment: center;
+                        spacing: 40px;
+                        if root.call-here: CallButton {
+                            icon: root.call-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
+                            label: root.call-muted ? "Bật mic" : "Tắt mic";
+                            active: root.call-muted;
+                            clicked => { root.act("call-mute", root.call-muted ? "off" : "on"); }
+                        }
+                        CallButton { icon: @image-url("icons/phone-off.svg"); label: "Kết thúc"; color: #e53935; clicked => { root.act("call-hangup", ""); } }
+                        CallButton { icon: @image-url("icons/down.svg"); label: "Thu nhỏ"; clicked => { root.call-minimized = true; } }
+                    }
+                }
+            }
+            if root.call-phase != "" && root.call-phase != "ended" && root.call-minimized: Rectangle {
+                y: 6px;
+                height: 34px;
+                width: min(parent.width - 24px, pill-row.preferred-width);
+                x: (parent.width - self.width) / 2;
+                border-radius: 17px;
+                background: #2e7d32;
+                drop-shadow-blur: 8px;
+                drop-shadow-color: #00000050;
+                TouchArea { mouse-cursor: pointer; clicked => { root.call-minimized = false; } }
+                pill-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 14px;
+                    spacing: 8px;
+                    Icon { source: @image-url("icons/phone.svg"); tint: white; width: 16px; height: 16px; y: 9px; }
+                    Text { text: root.call-name + " · " + root.call-status; color: white; vertical-alignment: center; overflow: elide; font-weight: 600; }
+                }
+            }
+
+            // ============================================================== toast
+            if root.toast != "": Rectangle {
+                y: parent.height - self.height - 96px;
+                x: (parent.width - self.width) / 2;
+                width: min(parent.width - 32px, toast-text.preferred-width + 36px);
+                height: toast-text.preferred-height + 22px;
+                background: Theme.dark ? #e8ebf0 : #23262d;
+                border-radius: 12px;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000040;
+                toast-text := Text {
+                    text: root.toast;
+                    color: Theme.dark ? #12161c : white;
+                    wrap: word-wrap;
+                    width: parent.width - 36px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    // Mini chat: a frameless window needs its own edge.
+    if root.mini: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        border-width: 1px;
+        border-color: Theme.dark ? #3a4250 : #c9ced6;
+    }
+}

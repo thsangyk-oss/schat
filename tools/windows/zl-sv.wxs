@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- zl-sv MSI (built on Linux by tools/windows/build-msi.sh with wixl from msitools).
+     Per-user: installs to %LOCALAPPDATA%\Programs\zl-sv like install.ps1, no admin rights.
+     UpgradeCode and component GUIDs must never change, or upgrades stop replacing old installs. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Schat" Language="1033" Version="@VERSION@" Manufacturer="Schat"
+           UpgradeCode="357D1E38-21CB-4E8F-B470-48189F99C017">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             Description="Schat (Zalo qua server rieng)" Comments="Schat @VERSION@" />
+    <MajorUpgrade DowngradeErrorMessage="A newer Schat is already installed." />
+    <Media Id="1" Cabinet="zl.cab" EmbedCab="yes" />
+    <Icon Id="zlsv.ico" SourceFile="@ICO@" />
+    <Property Id="ARPPRODUCTICON" Value="zlsv.ico" />
+    <!-- The app only hides to the tray when asked to close: let Restart Manager force it shut
+         before replacing the exe (it also quits on WM_ENDSESSION). -->
+    <Property Id="MSIRMSHUTDOWN" Value="1" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsDir" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="zl-sv">
+            <Component Id="App" Guid="9DC360DE-8083-4741-AA76-59D99B0D64F0" Win64="yes">
+              <!-- wixl does not read the PE version: without it Windows Installer sees an unversioned
+                   file and keeps whatever is there (e.g. the exe install.ps1 copied). -->
+              <File Id="ZlAppExe" Name="zl-app.exe" Source="@EXE@" DefaultVersion="@VERSION@.0" />
+              <RegistryValue Root="HKCU" Key="Software\zl-sv" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+              <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenuShortcut" Guid="2BBB0287-DA0F-4EBE-9640-6B7E925902B2" Win64="yes">
+          <Shortcut Id="StartLnk" Name="Schat" Description="Schat - Zalo qua server rieng"
+                    Target="[INSTALLDIR]zl-app.exe" WorkingDirectory="INSTALLDIR" Icon="zlsv.ico" />
+          <RegistryValue Root="HKCU" Key="Software\zl-sv" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="20527A0C-9C93-480A-B53E-64824EB0118C" Win64="yes">
+          <Shortcut Id="DesktopLnk" Name="Schat" Description="Schat - Zalo qua server rieng"
+                    Target="[INSTALLDIR]zl-app.exe" WorkingDirectory="INSTALLDIR" Icon="zlsv.ico" />
+          <RegistryValue Root="HKCU" Key="Software\zl-sv" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="Schat" Level="1">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!-- Start the (new) app afterwards, unless NOLAUNCH=1 (e.g. silent remote installs). -->
+    <CustomAction Id="LaunchApp" FileKey="ZlAppExe" ExeCommand="" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchApp" After="InstallFinalize">NOT REMOVE AND NOT NOLAUNCH</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

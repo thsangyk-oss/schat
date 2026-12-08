@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zl-sv · Quản trị</title>
+<link rel="icon" href="/admin/favicon.ico">
+<link rel="stylesheet" href="/admin/style.css">
+<script src="/admin/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>zl-sv</h1>
+  <nav>
+    <a href="#status" class="active">Trạng thái</a>
+    <a href="#zalo">Đăng nhập Zalo</a>
+    <a href="#devices">Thiết bị</a>
+    <a href="#settings">Cài đặt</a>
+  </nav>
+</header>
+
+<main>
+  <section id="status">
+    <h2>Trạng thái</h2>
+    <div class="cards">
+      <article class="card">
+        <h3>Tài khoản Zalo</h3>
+        <p class="big" id="account">—</p>
+      </article>
+      <article class="card">
+        <h3>Server</h3>
+        <dl>
+          <dt>Phiên bản</dt><dd id="version">—</dd>
+          <dt>Đã chạy</dt><dd id="uptime">—</dd>
+        </dl>
+      </article>
+      <article class="card">
+        <h3>Máy chủ (điện thoại)</h3>
+        <dl>
+          <dt>CPU</dt><dd id="cpu">—</dd>
+          <dt>Pin</dt><dd id="battery">—</dd>
+          <dt>RAM trống</dt><dd id="mem">—</dd>
+          <dt>Ổ đĩa trống</dt><dd id="disk">—</dd>
+        </dl>
+      </article>
+      <article class="card">
+        <h3>Dữ liệu đã lưu</h3>
+        <dl>
+          <dt>Tin nhắn</dt><dd id="st-messages">—</dd>
+          <dt>Hội thoại</dt><dd id="st-threads">—</dd>
+          <dt>Frame gốc</dt><dd id="st-frames">—</dd>
+          <dt>Ảnh/tệp</dt><dd id="st-media">—</dd>
+          <dt>Mạng</dt><dd id="st-network">—</dd>
+        </dl>
+      </article>
+    </div>
+    <p class="muted" id="updated">Đang tải…</p>
+  </section>
+
+  <section id="zalo" hidden>
+    <h2>Đăng nhập Zalo</h2>
+
+    <article class="card" id="zalo-account" hidden>
+      <div class="profile">
+        <img id="zalo-avatar" alt="" hidden>
+        <div>
+          <p class="big" id="zalo-name">—</p>
+          <p class="muted" id="zalo-uin"></p>
+          <p id="zalo-state"></p>
+        </div>
+      </div>
+      <button id="btn-logout" class="danger">Đăng xuất Zalo khỏi server</button>
+    </article>
+
+    <article class="card" id="zalo-login" hidden>
+      <div id="qr-box" class="qr-box">
+        <img id="qr-img" alt="Mã QR đăng nhập Zalo" hidden>
+        <p id="qr-text" class="muted">Server chưa đăng nhập Zalo.</p>
+      </div>
+      <ol class="muted steps">
+        <li>Mở Zalo trên điện thoại chính.</li>
+        <li>Bấm biểu tượng quét mã (góc trên bên phải) và quét mã QR này.</li>
+        <li>Bấm <b>Đăng nhập</b> trên điện thoại để xác nhận.</li>
+      </ol>
+      <div class="actions">
+        <button id="btn-qr">Tạo mã QR</button>
+        <button id="btn-qr-cancel" class="secondary" hidden>Huỷ</button>
+      </div>
+    </article>
+
+    <p class="error" id="zalo-error" hidden></p>
+  </section>
+
+  <section id="devices" hidden>
+    <h2>Thiết bị</h2>
+    <article class="card">
+      <h3>Thêm thiết bị</h3>
+      <form id="device-form" class="actions">
+        <input id="device-name" placeholder="Tên thiết bị, ví dụ: PC Windows" maxlength="60" required>
+        <button type="submit">Tạo mã thiết bị</button>
+      </form>
+      <div id="device-token-box" hidden>
+        <p>Mã thiết bị (chỉ hiện <b>một lần</b>, hãy nhập vào app ngay):</p>
+        <code id="device-token" class="token"></code>
+      </div>
+    </article>
+    <article class="card">
+      <h3>Thiết bị đã ghép</h3>
+      <ul id="device-list" class="list"><li class="muted">Đang tải…</li></ul>
+    </article>
+  </section>
+
+  <section id="settings" hidden>
+    <h2>Cài đặt</h2>
+    <article class="card">
+      <h3>Tải ảnh, video và tệp</h3>
+      <p class="muted">Thumbnail và tin nhắn thoại luôn được tải về server. Chế độ dưới đây quyết định bản gốc.</p>
+      <form id="settings-form" class="options">
+        <label><input type="radio" name="media_mode" value="auto">
+          <span><b>Tự động</b> — tải bản gốc khi dùng Wi-Fi; trên 4G/hotspot chỉ tải thumbnail</span></label>
+        <label><input type="radio" name="media_mode" value="all">
+          <span><b>Luôn tải bản gốc</b> — kể cả trên 4G (tốn dữ liệu)</span></label>
+        <label><input type="radio" name="media_mode" value="thumbs">
+          <span><b>Chỉ thumbnail</b> — bản gốc chỉ tải khi mở trong app</span></label>
+      </form>
+      <p id="settings-net" class="muted"></p>
+    </article>
+  </section>
+</main>
+</body>
+</html>

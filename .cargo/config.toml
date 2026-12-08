@@ -1,0 +1,14 @@
+# Project-local Cargo settings. Development moved to the N100 (x86_64, Ubuntu) on 2026-12-03.
+# The OnePlus 6T (aarch64 musl, metered 4G) used `jobs = 3` and `net.offline = true`; neither
+# applies here.
+
+[env]
+# CMake 4.x refuses old `cmake_minimum_required` in bundled C deps (opus, sqlite).
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+
+# Android: NDK clang (from ~/Android) + the NDK r30 sysroot fetched by tools/android/fetch-sdk.py
+# (the prebuilt Skia needs r30's libc++). See tools/android/build-apk.sh.
+[target.aarch64-linux-android]
+linker = "tools/android/clang-android.sh"
+[target.x86_64-linux-android]
+linker = "tools/android/clang-android-x86_64.sh"

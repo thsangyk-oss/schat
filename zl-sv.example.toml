@@ -1,0 +1,9 @@
+# zl-server configuration. Copy to zl-sv.toml (ignored by git) and adjust.
+
+# Where to listen. Only loopback and this machine's tailnet IP are accepted; the tailnet
+# address is refused until Tailscale whois + admin password checks are implemented.
+listen = ["127.0.0.1:7788"]
+# listen = ["127.0.0.1:7788", "100.x.y.z:7788"]
+
+# Zalo session, message databases and media (created with mode 0700).
+# data_dir = "/home/user/.local/share/zl-sv"

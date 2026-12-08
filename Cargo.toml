@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/zl-proto",
+    "crates/zalo-core",
+    "crates/zl-server",
+    "crates/zl-client-core",
+    "crates/zl-app",
+    "crates/zl-apk",
+]
+exclude = ["vendor/apk"]
+# `zl-app` pulls the whole Slint stack; build it explicitly with `-p zl-app`.
+default-members = [
+    "crates/zl-proto",
+    "crates/zalo-core",
+    "crates/zl-server",
+    "crates/zl-client-core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+zl-proto = { path = "crates/zl-proto" }
+zalo-core = { path = "crates/zalo-core" }
+zl-client-core = { path = "crates/zl-client-core" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", features = ["use-std"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util"] }
+axum = { version = "0.8", features = ["ws", "macros"] }
+tower-http = { version = "0.6", features = ["trace", "timeout", "limit", "compression-gzip", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive", "env"] }
+toml = "0.9"
+# zalo-core and zl-server must share one rusqlite major: two bundled SQLite copies cannot link together.
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[patch.crates-io]
+# `<service>` in the manifest (foreground service to stay connected), see vendor/apk/src/manifest.rs.
+apk = { path = "vendor/apk" }

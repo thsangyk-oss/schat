@@ -1,0 +1,1033 @@
+// List rows: conversations, message bubbles, contacts/members, search hits.
+
+import { Theme, Icon, Avatar, Badge } from "theme.slint";
+
+export struct ThreadItem {
+    id: string,
+    name: string,
+    preview: string,
+    // "Bạn: " / "Lan: " before the preview, drawn in another color
+    prefix: string,
+    time: string,
+    unread: int,
+    is-group: bool,
+    initials: string,
+    color: color,
+    avatar: image,
+    has-avatar: bool,
+    pinned: bool,
+    muted: bool,
+    archived: bool,
+    // "Lan đang soạn tin…"
+    typing: string,
+}
+
+export struct ReactionChip {
+    emoji: string,
+    count: int,
+    mine: bool,
+}
+
+export struct MsgItem {
+    id: string,
+    outgoing: bool,
+    sender: string,
+    sender-color: color,
+    show-sender: bool,
+    // incoming group message at the end of a run: draw the sender's avatar
+    show-avatar: bool,
+    avatar: image,
+    has-avatar: bool,
+    initials: string,
+    // text | media | sticker | link | call | recalled | unsupported | system
+    kind: string,
+    text: string,
+    time: string,
+    media-kind: string,
+    has-image: bool,
+    image: image,
+    image-w: length,
+    image-h: length,
+    file-name: string,
+    media-note: string,
+    link-title: string,
+    link-url: string,
+    reactions: [ReactionChip],
+    day: string,
+    pending: bool,
+    failed: bool,
+    has-reply: bool,
+    reply-sender: string,
+    reply-text: string,
+    pinned: bool,
+    mentions-me: bool,
+    first-in-run: bool,
+    last-in-run: bool,
+    highlight: bool,
+    selected: bool,
+    // call log entry (kind "call"): media-kind "voice"/"video", file-name = title, media-note = detail
+    call-missed: bool,
+    // a recalled message whose original content is shown (eye button)
+    recalled-shown: bool,
+    // group poll event (kind "poll" = created, "system" with this set = a vote/change notice)
+    poll-id: string,
+}
+
+// One choice of a poll (poll page).
+export struct PollOptionItem {
+    id: string,
+    content: string,
+    votes: int,
+    // share of all votes, 0..1
+    share: float,
+    // chosen by me on the server
+    mine: bool,
+    // ticked on screen (may differ from `mine` until "Bình chọn")
+    selected: bool,
+    // "Lan, Hùng và 3 người khác"
+    voters: string,
+}
+
+// A file waiting in the composer (pasted image, copied file).
+export struct StagedItem {
+    name: string,
+    is-image: bool,
+    image: image,
+}
+
+// A channel (user-made bundle of conversations).
+export struct ChannelItem {
+    id: string,
+    name: string,
+    subtitle: string,
+    initials: string,
+    color: color,
+    // unread, unmuted conversations in it
+    unread: int,
+}
+
+export struct ContactItem {
+    id: string,
+    name: string,
+    subtitle: string,
+    initials: string,
+    color: color,
+    avatar: image,
+    has-avatar: bool,
+    is-group: bool,
+    selected: bool,
+    // owner | admin | "" ; section rows use `header`
+    role: string,
+    header: string,
+}
+
+export struct SearchItem {
+    id: string,
+    thread: string,
+    title: string,
+    text: string,
+    time: string,
+    initials: string,
+    color: color,
+    avatar: image,
+    has-avatar: bool,
+}
+
+export struct StickerItem {
+    id: string,
+    cate: string,
+    image: image,
+    loaded: bool,
+}
+
+export struct PackItem {
+    id: string,
+    name: string,
+    icon: image,
+    has-icon: bool,
+}
+
+export struct GalleryItem {
+    path: string,
+    image: image,
+    loaded: bool,
+    selected: bool,
+    is-video: bool,
+}
+
+/// Press-and-hold (touch) / right click (mouse) detector around arbitrary content.
+export component LongPress inherits TouchArea {
+    callback tap();
+    callback long-press();
+    // where the last press happened, in window coordinates (to open a context menu there)
+    out property <length> press-x;
+    out property <length> press-y;
+    property <bool> held;
+    property <length> down-x;
+    property <length> down-y;
+    mouse-cursor: pointer;
+    hold := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.held = true;
+            root.long-press();
+        }
+    }
+    clicked => {
+        if (!root.held) { root.tap(); }
+    }
+    pointer-event(ev) => {
+        if (ev.kind == PointerEventKind.down) {
+            root.press-x = self.absolute-position.x + self.mouse-x;
+            root.press-y = self.absolute-position.y + self.mouse-y;
+        }
+        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+            root.held = true;
+            root.long-press();
+        }
+        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+            root.held = false;
+            root.down-x = self.mouse-x;
+            root.down-y = self.mouse-y;
+            hold.running = true;
+        }
+        if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+            hold.running = false;
+        }
+    }
+    moved => {
+        if (abs(self.mouse-x - root.down-x) > 10px || abs(self.mouse-y - root.down-y) > 10px) {
+            hold.running = false;
+        }
+    }
+}
+
+export component ThreadRow inherits Rectangle {
+    in property <ThreadItem> item;
+    in property <bool> selected;
+    callback clicked();
+    callback menu();
+    height: Theme.row-h;
+    background: selected ? Theme.selected : lp.pressed ? Theme.pressed : lp.has-hover ? Theme.hover : transparent;
+    lp := LongPress {
+        tap => { root.clicked(); }
+        long-press => { root.menu(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 12px;
+        Avatar {
+            size: Theme.mobile ? 54px : 50px;
+            y: (parent.height - self.height) / 2;
+            initials: item.initials;
+            tint: item.color;
+            image: item.avatar;
+            has-image: item.has-avatar;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            HorizontalLayout {
+                spacing: 4px;
+                if item.is-group: Icon { source: @image-url("icons/users.svg"); width: 15px; height: 15px; y: 2px; tint: Theme.text2; }
+                Text {
+                    text: item.name;
+                    color: Theme.text;
+                    font-size: Theme.fs + 1px;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if item.muted: Icon { source: @image-url("icons/bell-off.svg"); width: 14px; height: 14px; y: 3px; tint: Theme.text3; }
+                Text {
+                    text: item.time;
+                    color: item.unread > 0 && !item.muted ? Theme.accent : Theme.text3;
+                    font-size: Theme.fs-small;
+                    horizontal-stretch: 0;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                if item.typing != "": Text {
+                    text: item.typing;
+                    color: Theme.accent;
+                    font-size: Theme.fs - 1px;
+                    font-italic: true;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if item.typing == "": HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 0;
+                    if item.prefix != "": Text {
+                        text: item.prefix;
+                        color: Theme.text;
+                        font-size: Theme.fs - 1px;
+                        horizontal-stretch: 0;
+                    }
+                    Text {
+                        text: item.preview;
+                        color: Theme.text2;
+                        font-size: Theme.fs - 1px;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                if item.pinned && item.unread == 0: Icon { source: @image-url("icons/pin.svg"); width: 15px; height: 15px; y: 2px; tint: Theme.text3; }
+                if item.unread > 0: Badge { count: item.unread; muted: item.muted; }
+            }
+        }
+    }
+    Rectangle {
+        x: Theme.mobile ? 78px : 74px;
+        y: parent.height - 1px;
+        width: parent.width - self.x;
+        height: 1px;
+        background: Theme.divider;
+        visible: !root.selected;
+    }
+}
+
+export component ReactionPill inherits Rectangle {
+    in property <ReactionChip> r;
+    callback clicked();
+    height: 24px;
+    width: row.preferred-width + 14px;
+    border-radius: 12px;
+    background: r.mine ? Theme.accent-soft : Theme.raised;
+    border-width: 1px;
+    border-color: r.mine ? Theme.accent : Theme.divider;
+    TouchArea { clicked => { root.clicked(); } }
+    row := HorizontalLayout {
+        spacing: 3px;
+        alignment: center;
+        Text { text: r.emoji; font-size: 13px; vertical-alignment: center; }
+        if r.count > 1: Text { text: r.count; font-size: 12px; color: Theme.text2; vertical-alignment: center; font-weight: 600; }
+    }
+}
+
+export component Bubble inherits Rectangle {
+    in property <MsgItem> m;
+    in property <length> bubble-max;
+    in property <bool> group;
+    callback open-media();
+    callback open-link();
+    callback menu();
+    callback open-reply();
+    callback react(string);
+    callback double-tap();
+    // group: the sender's avatar or name was tapped
+    callback open-sender();
+    // recalled message: show / hide what it said
+    callback reveal();
+    // poll card or notice tapped
+    callback open-poll();
+    // context menu position (window coordinates), set right before `menu`
+    callback menu-at(length, length);
+
+    property <bool> media: m.kind == "media";
+    property <bool> sticker: m.kind == "sticker";
+    property <bool> bare: !m.recalled-shown && ((sticker && m.has-image) || (media && m.has-image && m.text == "" && m.media-note == "" && !m.has-reply && !m.show-sender));
+    property <length> avatar-col: group && !m.outgoing ? 38px : 0;
+    property <color> fill: m.kind == "recalled" || m.recalled-shown ? Theme.surface2 : m.outgoing ? Theme.bubble-out : Theme.bubble-in;
+    property <length> r-big: 16px;
+    property <length> r-small: 5px;
+    background: m.highlight ? Theme.accent.with-alpha(0.15) : m.selected ? Theme.accent.with-alpha(0.10) : transparent;
+    animate background { duration: 400ms; }
+
+    VerticalLayout {
+        padding-top: m.first-in-run ? 4px : 1px;
+        padding-bottom: m.reactions.length > 0 ? 2px : 1px;
+        spacing: 2px;
+
+        if m.day != "": HorizontalLayout {
+            alignment: center;
+            padding-top: 10px;
+            padding-bottom: 8px;
+            Rectangle {
+                background: Theme.dark ? #ffffff14 : #00000026;
+                border-radius: 11px;
+                width: day-text.preferred-width + 20px;
+                height: 22px;
+                day-text := Text {
+                    text: m.day;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if m.kind == "system": HorizontalLayout {
+            alignment: center;
+            padding: 4px;
+            Rectangle {
+                background: Theme.dark ? #ffffff14 : #00000026;
+                border-radius: 11px;
+                width: min(root.bubble-max, sys-text.preferred-width + 20px);
+                height: sys-text.preferred-height + 8px;
+                if m.poll-id != "": TouchArea { mouse-cursor: pointer; clicked => { root.open-poll(); } }
+                sys-text := Text {
+                    width: parent.width - 20px;
+                    text: m.text;
+                    font-size: 12px;
+                    color: white;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if m.kind != "system": HorizontalLayout {
+            alignment: m.outgoing ? end : start;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+
+            if root.group && !m.outgoing: Rectangle {
+                width: 32px;
+                vertical-stretch: 0;
+                if m.show-avatar: Avatar {
+                    y: parent.height - self.height;
+                    size: 32px;
+                    initials: m.initials;
+                    tint: m.sender-color;
+                    image: m.avatar;
+                    has-image: m.has-avatar;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-sender(); }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 0;
+                alignment: end;
+                bubble := Rectangle {
+                    background: root.bare ? transparent : root.fill;
+                    border-top-left-radius: !m.outgoing && !m.first-in-run ? root.r-small : root.r-big;
+                    border-bottom-left-radius: !m.outgoing && !m.last-in-run ? root.r-small : root.r-big;
+                    border-top-right-radius: m.outgoing && !m.first-in-run ? root.r-small : root.r-big;
+                    border-bottom-right-radius: m.outgoing && !m.last-in-run ? root.r-small : root.r-big;
+                    drop-shadow-blur: root.bare || Theme.dark ? 0 : 1.5px;
+                    drop-shadow-offset-y: 0.5px;
+                    drop-shadow-color: #00000022;
+                    opacity: m.pending ? 0.7 : 1.0;
+                    width: min(root.bubble-max - root.avatar-col, content.preferred-width);
+                    clip: true;
+
+                    lp := LongPress {
+                        tap => {
+                            if (root.media) { root.open-media(); }
+                            else if (m.kind == "link") { root.open-link(); }
+                        }
+                        long-press => { root.menu-at(self.press-x, self.press-y); root.menu(); }
+                        double-clicked => { root.double-tap(); }
+                    }
+
+                    content := VerticalLayout {
+                        padding: root.bare ? 0 : (root.media && m.has-image ? 3px : 8px);
+                        padding-left: root.bare ? 0 : (root.media && m.has-image ? 3px : 11px);
+                        padding-right: root.bare ? 0 : (root.media && m.has-image ? 3px : 11px);
+                        spacing: 4px;
+
+                        if m.recalled-shown: HorizontalLayout {
+                            spacing: 5px;
+                            Icon { source: @image-url("icons/undo.svg"); width: 13px; height: 13px; y: (parent.height - self.height) / 2; tint: Theme.text3; }
+                            Text { text: "Đã thu hồi"; color: Theme.text3; font-size: 12px; font-italic: true; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; min-width: 12px; }
+                            Rectangle {
+                                width: 24px;
+                                height: 20px;
+                                border-radius: 6px;
+                                background: hide-ta.has-hover ? Theme.hover : transparent;
+                                Icon { source: @image-url("icons/eye-off.svg"); width: 15px; height: 15px; tint: Theme.text2; }
+                                hide-ta := TouchArea { mouse-cursor: pointer; clicked => { root.reveal(); } }
+                            }
+                        }
+
+                        if m.show-sender && !m.outgoing: HorizontalLayout {
+                            alignment: start;
+                            Text {
+                                text: m.sender;
+                                color: m.sender-color;
+                                font-size: Theme.fs-small;
+                                font-weight: 700;
+                                overflow: elide;
+                                max-width: root.bubble-max - 40px;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-sender(); }
+                                }
+                            }
+                        }
+
+                        if m.has-reply: Rectangle {
+                            background: m.outgoing ? #00000012 : Theme.accent.with-alpha(0.08);
+                            border-radius: 6px;
+                            height: reply-col.preferred-height + 8px;
+                            preferred-width: min(root.bubble-max - 40px, max(140px, reply-col.preferred-width + 18px));
+                            TouchArea { clicked => { root.open-reply(); } }
+                            Rectangle { x: 0; width: 3px; background: Theme.accent; border-radius: 1.5px; }
+                            reply-col := VerticalLayout {
+                                x: 10px;
+                                y: 4px;
+                                width: parent.width - 16px;
+                                spacing: 1px;
+                                Text { text: m.reply-sender; color: Theme.accent; font-size: 12px; font-weight: 700; overflow: elide; }
+                                Text { text: m.reply-text; color: Theme.bubble-text; font-size: 13px; overflow: elide; max-width: root.bubble-max - 50px; }
+                            }
+                        }
+
+                        if (root.media || root.sticker) && m.has-image: Rectangle {
+                            width: m.image-w;
+                            height: m.image-h;
+                            border-radius: root.sticker ? 0 : 12px;
+                            clip: true;
+                            Image { source: m.image; width: parent.width; height: parent.height; image-fit: root.sticker ? contain : cover; }
+                            if m.media-kind == "Video": Rectangle {
+                                width: 48px;
+                                height: 48px;
+                                border-radius: 24px;
+                                background: #00000080;
+                                Icon { source: @image-url("icons/play.svg"); tint: white; width: 22px; height: 22px; x: 15px; }
+                            }
+                            // time over the photo when there is nothing else in the bubble
+                            if root.bare: Rectangle {
+                                x: parent.width - self.width - 6px;
+                                y: parent.height - self.height - 6px;
+                                height: 20px;
+                                width: ov.preferred-width + 14px;
+                                border-radius: 10px;
+                                background: #0000007a;
+                                ov := HorizontalLayout {
+                                    x: 7px;
+                                    spacing: 3px;
+                                    Text { text: m.time; font-size: 11px; color: white; vertical-alignment: center; }
+                                    if m.outgoing: Icon {
+                                        source: m.pending ? @image-url("icons/clock.svg") : @image-url("icons/check2.svg");
+                                        width: 13px;
+                                        height: 13px;
+                                        y: 3.5px;
+                                        tint: white;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.sticker && !m.has-image: Text { text: "🙂 Nhãn dán"; font-size: 15px; color: Theme.bubble-text; }
+
+                        if root.media && !m.has-image: HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 44px;
+                                height: 44px;
+                                border-radius: 22px;
+                                background: Theme.accent;
+                                Icon {
+                                    source: m.media-kind == "Voice" ? @image-url("icons/mic.svg")
+                                        : m.media-kind == "Video" ? @image-url("icons/play.svg")
+                                        : m.media-kind == "File" ? @image-url("icons/file.svg")
+                                        : @image-url("icons/image.svg");
+                                    tint: white;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: m.file-name;
+                                    font-weight: 600;
+                                    font-size: Theme.fs;
+                                    wrap: word-wrap;
+                                    max-width: root.bubble-max - 110px;
+                                    color: Theme.bubble-text;
+                                }
+                                if m.media-note != "": Text { text: m.media-note; color: Theme.bubble-meta; font-size: 12px; }
+                            }
+                        }
+
+                        if root.media && m.has-image && m.media-note != "": HorizontalLayout {
+                            padding-left: 6px;
+                            Text {
+                                text: m.media-note;
+                                color: Theme.bubble-meta;
+                                font-size: 12px;
+                            }
+                        }
+
+                        if m.kind == "call": HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 20px;
+                                background: m.call-missed && !m.outgoing ? Theme.danger : Theme.accent;
+                                Icon {
+                                    source: m.media-kind == "video" ? @image-url("icons/video.svg")
+                                        : m.call-missed && !m.outgoing ? @image-url("icons/phone-missed.svg")
+                                        : m.outgoing ? @image-url("icons/phone-outgoing.svg")
+                                        : @image-url("icons/phone-incoming.svg");
+                                    width: 20px;
+                                    height: 20px;
+                                    tint: white;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                padding-right: 6px;
+                                Text {
+                                    text: m.file-name;
+                                    font-weight: 600;
+                                    font-size: Theme.fs;
+                                    color: m.call-missed && !m.outgoing ? Theme.danger : Theme.bubble-text;
+                                }
+                                Text { text: m.media-note; color: Theme.bubble-meta; font-size: 12px; }
+                            }
+                        }
+
+                        if m.kind == "link": VerticalLayout {
+                            spacing: 2px;
+                            Rectangle {
+                                background: m.outgoing ? #00000012 : Theme.accent.with-alpha(0.08);
+                                border-radius: 6px;
+                                height: link-col.preferred-height + 10px;
+                                preferred-width: min(root.bubble-max - 40px, max(200px, link-col.preferred-width + 18px));
+                                Rectangle { x: 0; width: 3px; background: Theme.accent; border-radius: 1.5px; }
+                                link-col := VerticalLayout {
+                                    x: 10px;
+                                    y: 5px;
+                                    width: parent.width - 16px;
+                                    spacing: 2px;
+                                    if m.link-title != "": Text { text: m.link-title; font-weight: 700; font-size: 13px; color: Theme.bubble-text; wrap: word-wrap; max-width: root.bubble-max - 50px; }
+                                    Text { text: m.link-url; color: Theme.accent; font-size: 13px; overflow: elide; max-width: root.bubble-max - 50px; }
+                                }
+                            }
+                        }
+
+                        if m.kind == "poll": VerticalLayout {
+                            spacing: 6px;
+                            min-width: min(root.bubble-max - root.avatar-col - 24px, 240px);
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Icon { source: @image-url("icons/poll.svg"); width: 18px; height: 18px; tint: Theme.accent; }
+                                Text { text: "Bình chọn"; color: Theme.accent; font-size: Theme.fs-small; font-weight: 700; vertical-alignment: center; }
+                            }
+                            Text {
+                                text: m.file-name;
+                                color: Theme.bubble-text;
+                                font-size: Theme.fs + 2px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                                max-width: root.bubble-max - root.avatar-col - 24px;
+                            }
+                            if m.media-note != "": Text { text: m.media-note; color: Theme.bubble-meta; font-size: Theme.fs-small; wrap: word-wrap; max-width: root.bubble-max - root.avatar-col - 24px; }
+                            Rectangle {
+                                height: 34px;
+                                border-radius: 17px;
+                                background: poll-ta.pressed ? Theme.accent.darker(10%) : Theme.accent;
+                                Text { text: "Xem bình chọn"; color: white; font-weight: 700; }
+                                poll-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-poll(); } }
+                            }
+                        }
+
+                        if m.text != "" && !root.bare: HorizontalLayout {
+                            spacing: m.kind == "recalled" ? 6px : 0;
+                            padding-left: root.media && m.has-image ? 6px : 0;
+                            padding-right: root.media && m.has-image ? 6px : m.kind == "recalled" ? 4px : 0;
+                            Text {
+                                text: m.text;
+                                wrap: word-wrap;
+                                // Desktop: the selectable copy below draws the text (femtovg draws neither
+                                // text nor selection of a TextInput whose color is transparent).
+                                color: !Theme.mobile && m.kind != "recalled" ? transparent
+                                    : m.kind == "recalled" || m.kind == "unsupported" ? Theme.text2 : Theme.bubble-text;
+                                font-italic: m.kind == "recalled";
+                                max-width: root.bubble-max - root.avatar-col - 24px - (m.kind == "recalled" ? 30px : 0);
+                                font-size: Theme.fs + 1px;
+                                // Desktop: drag to select, Ctrl+C to copy. A read-only copy of the text
+                                // on top draws it; the Text above only lays it out.
+                                if !Theme.mobile && m.kind != "recalled": TextInput {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text: parent.text;
+                                    read-only: true;
+                                    single-line: false;
+                                    wrap: word-wrap;
+                                    font-size: parent.font-size;
+                                    color: m.kind == "unsupported" ? Theme.text2 : Theme.bubble-text;
+                                    selection-background-color: Theme.accent.with-alpha(0.35);
+                                }
+                            }
+                            if m.kind == "recalled" && !m.pending: Rectangle {
+                                width: 28px;
+                                height: 22px;
+                                border-radius: 6px;
+                                background: eye-ta.has-hover ? Theme.hover : transparent;
+                                Icon { source: @image-url("icons/eye.svg"); width: 17px; height: 17px; tint: Theme.accent; }
+                                eye-ta := TouchArea { mouse-cursor: pointer; clicked => { root.reveal(); } }
+                            }
+                        }
+
+                        if !root.bare: HorizontalLayout {
+                            spacing: 4px;
+                            alignment: end;
+                            padding-right: root.media && m.has-image ? 6px : 0;
+                            padding-bottom: root.media && m.has-image ? 3px : 0;
+                            if m.pinned: Icon { source: @image-url("icons/pin.svg"); width: 12px; height: 12px; y: 2px; tint: Theme.bubble-meta; }
+                            Text {
+                                text: m.failed ? "Lỗi gửi" : m.time;
+                                font-size: 11px;
+                                color: m.failed ? Theme.danger : Theme.bubble-meta;
+                                vertical-alignment: center;
+                            }
+                            if m.outgoing && m.kind != "recalled": Icon {
+                                source: m.pending ? @image-url("icons/clock.svg") : @image-url("icons/check2.svg");
+                                width: 14px;
+                                height: 14px;
+                                y: 1px;
+                                tint: m.pending ? Theme.bubble-meta : Theme.accent;
+                            }
+                        }
+                    }
+                }
+
+                if m.reactions.length > 0: HorizontalLayout {
+                    alignment: m.outgoing ? end : start;
+                    spacing: 4px;
+                    padding-top: 3px;
+                    for r in m.reactions: ReactionPill {
+                        r: r;
+                        clicked => { root.react(r.emoji); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ContactRow inherits Rectangle {
+    in property <ContactItem> item;
+    in property <bool> selectable;
+    callback clicked();
+    callback menu();
+    height: item.header != "" ? 36px : (Theme.mobile ? 62px : 56px);
+    background: item.header != "" ? transparent : lp.pressed ? Theme.pressed : lp.has-hover ? Theme.hover : transparent;
+
+    if item.header != "": Text {
+        x: 18px;
+        text: item.header;
+        color: Theme.accent;
+        font-size: Theme.fs-small;
+        font-weight: 700;
+        vertical-alignment: bottom;
+        height: parent.height - 6px;
+    }
+
+    lp := LongPress {
+        enabled: item.header == "";
+        tap => { root.clicked(); }
+        long-press => { root.menu(); }
+    }
+
+    if item.header == "": HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 12px;
+        Rectangle {
+            width: Theme.mobile ? 44px : 42px;
+            Avatar {
+                size: parent.width;
+                y: (root.height - self.height) / 2;
+                initials: item.initials;
+                tint: item.color;
+                image: item.avatar;
+                has-image: item.has-avatar;
+            }
+            if root.selectable && item.selected: Rectangle {
+                x: parent.width - 18px;
+                y: (root.height + parent.width) / 2 - 18px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.accent;
+                border-width: 2px;
+                border-color: Theme.surface;
+                Icon { source: @image-url("icons/check.svg"); tint: white; width: 12px; height: 12px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: item.name; color: Theme.text; font-size: Theme.fs; font-weight: 600; overflow: elide; }
+            if item.subtitle != "": Text { text: item.subtitle; color: Theme.text2; font-size: Theme.fs-small; overflow: elide; }
+        }
+        if item.role != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 22px;
+            width: role-t.preferred-width + 16px;
+            border-radius: 11px;
+            background: item.role == "owner" ? Theme.warning.with-alpha(0.18) : Theme.accent-soft;
+            role-t := Text {
+                text: item.role == "owner" ? "Trưởng nhóm" : "Phó nhóm";
+                font-size: 11px;
+                font-weight: 700;
+                color: item.role == "owner" ? Theme.warning : Theme.accent;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if root.selectable: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: item.selected ? Theme.accent : Theme.text3;
+            background: item.selected ? Theme.accent : transparent;
+            if item.selected: Icon { source: @image-url("icons/check.svg"); tint: white; width: 14px; height: 14px; }
+        }
+    }
+}
+
+export component SearchRow inherits Rectangle {
+    in property <SearchItem> item;
+    callback clicked();
+    height: Theme.mobile ? 72px : 64px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 12px;
+        Avatar {
+            size: 44px;
+            y: (parent.height - self.height) / 2;
+            initials: item.initials;
+            tint: item.color;
+            image: item.avatar;
+            has-image: item.has-avatar;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: item.title; color: Theme.text; font-weight: 600; font-size: Theme.fs; overflow: elide; horizontal-stretch: 1; }
+                Text { text: item.time; color: Theme.text3; font-size: Theme.fs-small; }
+            }
+            Text { text: item.text; color: Theme.text2; font-size: Theme.fs - 1px; overflow: elide; }
+        }
+    }
+}
+
+// -- channels folder (Discord-like): icon rail + compact conversation rows -----------------------
+
+/// One channel in the left rail: a rounded square that gets squarer when active.
+export component ChannelIcon inherits Rectangle {
+    in property <ChannelItem> item;
+    in property <bool> active;
+    callback clicked();
+    width: 64px;
+    height: 56px;
+    // left pill: tall when active, short when it has unread
+    if root.active || item.unread > 0 || ta.has-hover: Rectangle {
+        x: 0;
+        width: 4px;
+        height: root.active ? 36px : ta.has-hover ? 20px : 8px;
+        y: (root.height - self.height) / 2;
+        border-top-right-radius: 2px;
+        border-bottom-right-radius: 2px;
+        background: Theme.text;
+        animate height { duration: 150ms; }
+    }
+    Rectangle {
+        x: 10px;
+        y: 4px;
+        width: 46px;
+        height: 46px;
+        border-radius: root.active || ta.has-hover ? 15px : 23px;
+        background: @linear-gradient(135deg, item.color.brighter(25%) 0%, item.color 100%);
+        animate border-radius { duration: 150ms; }
+        Text {
+            text: item.initials;
+            color: white;
+            font-size: 17px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if item.unread > 0: Badge {
+        x: 56px - self.width + 4px;
+        y: 50px - self.height + 4px;
+        count: item.unread;
+        border-width: 2px;
+        border-color: Theme.chat-bg;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+/// Section title in a channel ("CÁ NHÂN — 3"), tap to fold; "+" adds conversations.
+export component ChannelSection inherits Rectangle {
+    in property <string> text;
+    in property <bool> open: true;
+    callback toggled();
+    callback add();
+    height: 34px;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 4px;
+        Text {
+            text: root.text;
+            color: ta.has-hover ? Theme.text : Theme.text2;
+            font-size: 12px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon {
+            source: @image-url("icons/down.svg");
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            tint: Theme.text2;
+            transform-rotation: root.open ? 0deg : -90deg;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Rectangle {
+            width: 28px;
+            border-radius: 6px;
+            background: add-ta.has-hover ? Theme.hover : transparent;
+            Icon { source: @image-url("icons/plus.svg"); width: 16px; height: 16px; tint: Theme.text2; }
+            add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add(); } }
+        }
+    }
+}
+
+/// A conversation inside a channel: small avatar + name, like a Discord channel row.
+export component CompactThreadRow inherits Rectangle {
+    in property <ThreadItem> item;
+    in property <bool> selected;
+    callback clicked();
+    callback menu();
+    property <bool> bright: root.selected || (item.unread > 0 && !item.muted);
+    height: Theme.mobile ? 48px : 42px;
+    Rectangle {
+        x: 6px;
+        width: parent.width - 12px;
+        border-radius: 8px;
+        background: root.selected ? Theme.selected : lp.pressed ? Theme.pressed : lp.has-hover ? Theme.hover : transparent;
+    }
+    // unread marker on the left edge
+    if item.unread > 0 && !item.muted && !root.selected: Rectangle {
+        x: 0;
+        width: 4px;
+        height: 8px;
+        y: (root.height - self.height) / 2;
+        border-top-right-radius: 2px;
+        border-bottom-right-radius: 2px;
+        background: Theme.text;
+    }
+    lp := LongPress {
+        tap => { root.clicked(); }
+        long-press => { root.menu(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        Avatar {
+            size: Theme.mobile ? 34px : 30px;
+            y: (parent.height - self.height) / 2;
+            initials: item.initials;
+            tint: item.color;
+            image: item.avatar;
+            has-image: item.has-avatar;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: item.name;
+                color: root.bright ? Theme.text : Theme.text2;
+                font-size: Theme.fs;
+                font-weight: root.bright ? 700 : 500;
+                overflow: elide;
+            }
+            if item.typing != "": Text { text: item.typing; color: Theme.accent; font-size: 11px; overflow: elide; }
+        }
+        if item.muted: Icon { source: @image-url("icons/bell-off.svg"); width: 14px; height: 14px; y: (parent.height - self.height) / 2; tint: Theme.text3; }
+        if item.unread > 0: Badge { y: (parent.height - self.height) / 2; count: item.unread; muted: item.muted; }
+    }
+}
+
+/// A channel in the phone's channel list (Telegram-like row).
+export component ChannelRow inherits Rectangle {
+    in property <ChannelItem> item;
+    callback clicked();
+    height: Theme.row-h;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 12px;
+        Rectangle {
+            width: Theme.mobile ? 54px : 50px;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: @linear-gradient(135deg, item.color.brighter(25%) 0%, item.color 100%);
+            Text { text: item.initials; color: white; font-size: 19px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text { text: "# " + item.name; color: Theme.text; font-size: Theme.fs + 1px; font-weight: 600; overflow: elide; }
+            Text { text: item.subtitle; color: Theme.text2; font-size: Theme.fs-small; overflow: elide; }
+        }
+        if item.unread > 0: Badge { y: (parent.height - self.height) / 2; count: item.unread; }
+        Icon { source: @image-url("icons/right.svg"); width: 18px; height: 18px; y: (parent.height - self.height) / 2; tint: Theme.text3; }
+    }
+}
+
+/// A foldable section of a channel: title row + its conversations.
+export component ChannelBlock inherits VerticalLayout {
+    in property <string> title;
+    in property <[ThreadItem]> items;
+    in-out property <bool> open: true;
+    in property <string> selected-thread;
+    in property <bool> narrow;
+    callback clicked(string);
+    callback menu(string);
+    callback add();
+    ChannelSection {
+        text: root.title + " — " + root.items.length;
+        open: root.open;
+        toggled => { root.open = !root.open; }
+        add => { root.add(); }
+    }
+    if root.open: VerticalLayout {
+        for t in root.items: CompactThreadRow {
+            item: t;
+            selected: t.id == root.selected-thread && !root.narrow;
+            clicked => { root.clicked(t.id); }
+            menu => { root.menu(t.id); }
+        }
+    }
+    Rectangle { height: 10px; }
+}

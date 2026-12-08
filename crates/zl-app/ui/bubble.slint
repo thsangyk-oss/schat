@@ -1,0 +1,257 @@
+// Chat bubbles (Windows): a round, always-on-top, frameless window floating over the desktop.
+// Collapsed it shows one circle split into up to four parts (the avatars of the chats in it)
+// with the total unread count; tapping it fans the chats out as separate bubbles, each with
+// its own badge and name. The Rust side (bubbles.rs) sizes and places the window: `up` fans
+// out upwards (the bubble is in the lower half of the screen), `pills-left` puts the names on
+// the left (it is in the right half).
+
+export struct BubbleItem {
+    id: string,
+    name: string,
+    initials: string,
+    color: color,
+    avatar: image,
+    has-avatar: bool,
+    unread: int,
+}
+
+// One part of a round avatar: the picture, or initials on the chat's color.
+component Piece inherits Rectangle {
+    in property <BubbleItem> item;
+    clip: true;
+    background: item.has-avatar ? #dfe3ea : @linear-gradient(135deg, item.color.brighter(25%) 0%, item.color 100%);
+    if !item.has-avatar: Text {
+        text: root.item.initials;
+        color: white;
+        font-size: min(root.width, root.height) * 0.42;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if item.has-avatar: Image {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        source: root.item.avatar;
+        image-fit: cover;
+    }
+}
+
+// A circle of up to four avatars: 1 whole, 2 halves, 3 = half + two quarters, 4+ quarters.
+export component SplitAvatar inherits Rectangle {
+    in property <[BubbleItem]> items;
+    in property <length> size: 52px;
+    property <int> n: min(4, items.length);
+    property <length> g: 2px;
+    property <length> h: (size - g) / 2;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    clip: true;
+    background: white;
+    if n == 1: Piece { x: 0; y: 0; width: root.size; height: root.size; item: root.items[0]; }
+    if n == 2: Piece { x: 0; y: 0; width: root.h; height: root.size; item: root.items[0]; }
+    if n == 2: Piece { x: root.h + root.g; y: 0; width: root.h; height: root.size; item: root.items[1]; }
+    if n == 3: Piece { x: 0; y: 0; width: root.h; height: root.size; item: root.items[0]; }
+    if n == 3: Piece { x: root.h + root.g; y: 0; width: root.h; height: root.h; item: root.items[1]; }
+    if n == 3: Piece { x: root.h + root.g; y: root.h + root.g; width: root.h; height: root.h; item: root.items[2]; }
+    if n >= 4: Piece { x: 0; y: 0; width: root.h; height: root.h; item: root.items[0]; }
+    if n >= 4: Piece { x: root.h + root.g; y: 0; width: root.h; height: root.h; item: root.items[1]; }
+    if n >= 4: Piece { x: 0; y: root.h + root.g; width: root.h; height: root.h; item: root.items[2]; }
+    if n >= 4: Piece { x: root.h + root.g; y: root.h + root.g; width: root.h; height: root.h; item: root.items[3]; }
+}
+
+// Red notification count in a bubble's top-right corner.
+component Count inherits Rectangle {
+    in property <int> count;
+    height: 20px;
+    width: max(20px, t.preferred-width + 10px);
+    border-radius: 10px;
+    background: #f23a3a;
+    border-width: 2px;
+    border-color: white;
+    t := Text {
+        text: root.count > 99 ? "99+" : root.count;
+        color: white;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component BubbleWindow inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    title: "Schat bong bóng";
+    // All chats in the bubble, nearest first when fanned out.
+    in property <[BubbleItem]> items;
+    in property <int> total;
+    in property <bool> expanded;
+    in property <bool> up;
+    in property <bool> pills-left;
+    callback tap();
+    // Dragged by (dx, dy) since the press; the window follows.
+    callback drag(length, length);
+    callback drag-end();
+    callback open(string);
+    callback remove(string);
+
+    property <length> cell: 70px;
+    property <length> bub: 52px;
+    property <length> pad: (cell - bub) / 2;
+    property <length> col-x: root.expanded && root.pills-left ? root.width - cell : 0px;
+    property <length> anchor-y: root.expanded && root.up ? root.items.length * cell : 0px;
+
+    // The main bubble.
+    Rectangle {
+        x: root.col-x;
+        y: root.anchor-y;
+        width: root.cell;
+        height: root.cell;
+        Rectangle {
+            x: root.pad - 2px;
+            y: root.pad - 2px;
+            width: root.bub + 4px;
+            height: root.bub + 4px;
+            border-radius: self.width / 2;
+            background: root.expanded ? #2b3240 : white;
+            drop-shadow-blur: 6px;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: #00000066;
+        }
+        if !root.expanded: SplitAvatar { x: root.pad; y: root.pad; size: root.bub; items: root.items; }
+        if root.expanded: Text {
+            text: "✕";
+            color: white;
+            font-size: 22px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if !root.expanded && root.total > 0: Count {
+            x: root.pad + root.bub - self.width + 6px;
+            y: root.pad - 6px;
+            count: root.total;
+        }
+        ta := TouchArea {
+            property <length> px;
+            property <length> py;
+            property <bool> dragged;
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.px = self.mouse-x;
+                    self.py = self.mouse-y;
+                    self.dragged = false;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    if self.dragged {
+                        root.drag-end();
+                    } else {
+                        root.tap();
+                    }
+                    self.dragged = false;
+                }
+            }
+            moved => {
+                if self.pressed && !root.expanded {
+                    if self.dragged || abs(self.mouse-x - self.px) > 4px || abs(self.mouse-y - self.py) > 4px {
+                        self.dragged = true;
+                        root.drag(self.mouse-x - self.px, self.mouse-y - self.py);
+                    }
+                }
+            }
+        }
+    }
+
+    // Fanned out: one bubble per chat, with its name beside it.
+    if root.expanded: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        for it[i] in root.items: Rectangle {
+            x: 0;
+            y: root.up ? (root.items.length - 1 - i) * root.cell : (i + 1) * root.cell;
+            width: root.width;
+            height: root.cell;
+            property <bool> hot: bta.has-hover || xta.has-hover;
+            Rectangle {
+                x: root.col-x + root.pad - 2px;
+                y: root.pad - 2px;
+                width: root.bub + 4px;
+                height: root.bub + 4px;
+                border-radius: self.width / 2;
+                background: white;
+                drop-shadow-blur: 6px;
+                drop-shadow-offset-y: 1px;
+                drop-shadow-color: #00000066;
+            }
+            SplitAvatar { x: root.col-x + root.pad; y: root.pad; size: root.bub; items: [it]; }
+            pill := Rectangle {
+                property <length> w: min(name.preferred-width + 22px, root.width - root.cell - 4px);
+                x: root.pills-left ? root.col-x - self.w + 2px : root.col-x + root.cell - 2px;
+                y: (root.cell - self.height) / 2;
+                width: self.w;
+                height: 28px;
+                border-radius: 14px;
+                background: hot ? #1f2633 : #1f2633e0;
+                name := Text {
+                    x: 11px;
+                    width: parent.width - 22px;
+                    text: it.name;
+                    color: white;
+                    font-size: 13px;
+                    font-weight: it.unread > 0 ? 700 : 500;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+            bta := TouchArea {
+                x: root.col-x + root.pad;
+                y: root.pad;
+                width: root.bub;
+                height: root.bub;
+                mouse-cursor: pointer;
+                clicked => { root.open(it.id); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        root.remove(it.id);
+                    }
+                }
+            }
+            TouchArea {
+                x: pill.x;
+                y: pill.y;
+                width: pill.width;
+                height: pill.height;
+                mouse-cursor: pointer;
+                clicked => { root.open(it.id); }
+            }
+            if it.unread > 0: Count {
+                x: root.col-x + root.pad + root.bub - self.width + 6px;
+                y: root.pad - 6px;
+                count: it.unread;
+            }
+            // Close this chat's bubble (also: right click).
+            Rectangle {
+                x: root.col-x + root.pad - 6px;
+                y: root.pad - 6px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: #2b3240;
+                border-width: 2px;
+                border-color: white;
+                opacity: hot ? 1 : 0;
+                Text { text: "✕"; color: white; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                xta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.remove(it.id); }
+                }
+            }
+        }
+    }
+}

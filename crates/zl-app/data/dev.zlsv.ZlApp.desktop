@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=zl-sv
+GenericName=Nhắn tin Zalo
+Comment=Nhắn tin Zalo qua server zl-sv
+Exec=zl-app
+Icon=dev.zlsv.ZlApp
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=zalo;chat;tin nhắn;
+StartupNotify=true
+StartupWMClass=dev.zlsv.ZlApp
+X-Purism-FormFactor=Workstation;Mobile;

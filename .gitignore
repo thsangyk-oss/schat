@@ -1,0 +1,22 @@
+/target
+/.build-logs
+# Secrets and runtime data must never be committed.
+session.json
+*.db
+*.db-wal
+*.db-shm
+/data
+config.local.toml
+/zl-sv.toml
+/.android-sdk
+/dist
+
+# Personal setup and notes, never published.
+/local.env
+/CLAUDE.md
+/.claude/
+/temp-upload/
+*.pem
+!/vendor/apk/assets/debug.pem
+# Local-only material (old design notes, modules kept for later).
+/local/

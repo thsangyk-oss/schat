@@ -1,0 +1,94 @@
+// Screenshot crop overlay (Windows): the captured image under a dimmed layer; drag to select.
+// Coordinates go back in this window's logical pixels together with its size, so the caller
+// maps them onto the captured bitmap whatever the display scale is.
+
+export component SnipWindow inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    title: "Schat - chụp màn hình";
+    background: black;
+    in property <image> shot;
+    property <length> x0;
+    property <length> y0;
+    property <length> x1;
+    property <length> y1;
+    property <bool> has-sel;
+    property <length> sx: max(0px, min(x0, x1));
+    property <length> sy: max(0px, min(y0, y1));
+    property <length> sw: min(root.width, max(x0, x1)) - sx;
+    property <length> sh: min(root.height, max(y0, y1)) - sy;
+    // (x, y, w, h, window width, window height)
+    callback done(length, length, length, length, length, length);
+    callback cancel();
+
+    Image { x: 0; y: 0; width: root.width; height: root.height; source: root.shot; image-fit: fill; }
+    if !root.has-sel: Rectangle { background: #00000059; }
+    if root.has-sel: Rectangle { x: 0; y: 0; width: root.width; height: root.sy; background: #0000007a; }
+    if root.has-sel: Rectangle { x: 0; y: root.sy + root.sh; width: root.width; height: root.height - root.sy - root.sh; background: #0000007a; }
+    if root.has-sel: Rectangle { x: 0; y: root.sy; width: root.sx; height: root.sh; background: #0000007a; }
+    if root.has-sel: Rectangle { x: root.sx + root.sw; y: root.sy; width: root.width - root.sx - root.sw; height: root.sh; background: #0000007a; }
+    if root.has-sel: Rectangle {
+        x: root.sx - 1px;
+        y: root.sy - 1px;
+        width: root.sw + 2px;
+        height: root.sh + 2px;
+        border-width: 2px;
+        border-color: #4f7dff;
+    }
+    if root.has-sel && root.sw > 30px: Rectangle {
+        x: root.sx;
+        y: root.sy > 26px ? root.sy - 24px : root.sy + 4px;
+        width: size-t.preferred-width + 12px;
+        height: 20px;
+        border-radius: 4px;
+        background: #000000b0;
+        size-t := Text { text: round(root.sw / 1px) + " × " + round(root.sh / 1px); color: white; font-size: 12px; }
+    }
+    if !root.has-sel: Rectangle {
+        y: 24px;
+        x: (root.width - self.width) / 2;
+        width: hint.preferred-width + 28px;
+        height: 36px;
+        border-radius: 18px;
+        background: #000000c0;
+        hint := Text { text: "Kéo chuột để chọn vùng cần chụp · Esc hoặc chuột phải để hủy"; color: white; font-size: 14px; }
+    }
+    TouchArea {
+        mouse-cursor: crosshair;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.cancel();
+            } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.x0 = self.mouse-x;
+                root.y0 = self.mouse-y;
+                root.x1 = self.mouse-x;
+                root.y1 = self.mouse-y;
+                root.has-sel = true;
+            } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.has-sel) {
+                root.x1 = self.mouse-x;
+                root.y1 = self.mouse-y;
+                if (root.sw > 4px && root.sh > 4px) {
+                    root.done(root.sx, root.sy, root.sw, root.sh, root.width, root.height);
+                } else {
+                    root.has-sel = false;
+                }
+            }
+        }
+        moved => {
+            if (self.pressed && root.has-sel) {
+                root.x1 = self.mouse-x;
+                root.y1 = self.mouse-y;
+            }
+        }
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+    }
+    init => { keys.focus(); }
+}
