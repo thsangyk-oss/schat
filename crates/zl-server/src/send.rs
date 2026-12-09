@@ -280,8 +280,11 @@ impl Sender {
     pub async fn mark_read(&self, thread: String, up_to: String) -> ApiResult<RespData> {
         self.ensure_online()?;
         let is_group = self.is_group(&thread).await?;
-        let session = self.account.session().await;
-        chat::send_seen_v2(&session, &thread, is_group, &up_to).await.map_err(|e| self.zalo(e))?;
+        // Privacy option: read here, but do not tell the sender.
+        if !crate::ext::on("privacy_seen") {
+            let session = self.account.session().await;
+            chat::send_seen_v2(&session, &thread, is_group, &up_to).await.map_err(|e| self.zalo(e))?;
+        }
         let (t, m) = (thread.clone(), up_to.clone());
         let seq = self.hub.db.run(move |db| db.mark_read(&t, &m)).await.map_err(internal)?;
         let _ = self.hub.live.send((seq, Event::ReadUpTo { thread, msg: up_to }));
@@ -289,6 +292,9 @@ impl Sender {
     }
 
     pub async fn typing(&self, thread: String) -> ApiResult<RespData> {
+        if crate::ext::on("privacy_typing") {
+            return Ok(RespData::Ok);
+        }
         self.ensure_online()?;
         let is_group = self.is_group(&thread).await?;
         let session = self.account.session().await;

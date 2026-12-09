@@ -253,10 +253,23 @@ async fn handle(api: &ClientApi, cmd: Command) -> Result<RespData, ApiError> {
         }
         Command::LoadHistory { thread, before, limit } => {
             let limit = usize::from(limit.clamp(1, 500));
-            let (messages, has_more) =
-                db.run(move |db| db.history(&thread, before.as_deref(), limit)).await.map_err(internal)?;
+            let (t, b) = (thread.clone(), before.clone());
+            let (mut messages, mut has_more) =
+                db.run(move |db| db.history(&t, b.as_deref(), limit)).await.map_err(internal)?;
+            // Scrolled past the oldest stored message: older ones may still be on Zalo's cloud.
+            if !has_more && messages.len() < limit && crate::ext::on("history") && api.sender.ensure_online().is_ok() {
+                if let Ok(n) = crate::ext::history::fetch_older(&api.sender, &thread).await {
+                    if n > 0 {
+                        (messages, _) =
+                            db.run(move |db| db.history(&thread, before.as_deref(), limit)).await.map_err(internal)?;
+                        // The cloud may hold even older pages.
+                        has_more = true;
+                    }
+                }
+            }
             Ok(RespData::History { messages, has_more })
         }
+        Command::Ext { name, args } => crate::ext::handle(&api.sender, &name, &args).await,
         Command::SendText { thread, client_msg_id, text, mentions, reply_to } => {
             api.sender.send_text(thread, client_msg_id, text, mentions, reply_to).await
         }

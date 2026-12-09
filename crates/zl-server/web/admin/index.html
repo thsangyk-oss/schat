@@ -86,6 +86,15 @@
         <button id="btn-qr">Tạo mã QR</button>
         <button id="btn-qr-cancel" class="secondary" hidden>Huỷ</button>
       </div>
+      <details class="pw-login">
+        <summary class="muted">Hoặc đăng nhập bằng số điện thoại + mật khẩu</summary>
+        <p class="muted">Cần bật "Đăng nhập Zalo bằng mật khẩu" trong app (Cài đặt → Tính năng mở rộng). Zalo có thể đòi mã captcha; khi đó dùng mã QR.</p>
+        <form id="pw-form" class="actions">
+          <input id="pw-phone" type="tel" placeholder="Số điện thoại" autocomplete="username" required>
+          <input id="pw-pass" type="password" placeholder="Mật khẩu" autocomplete="current-password" required>
+          <button type="submit">Đăng nhập</button>
+        </form>
+      </details>
     </article>
 
     <p class="error" id="zalo-error" hidden></p>

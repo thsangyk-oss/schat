@@ -10,6 +10,8 @@ mod config;
 mod convert;
 mod updates;
 mod db;
+mod db_ext;
+mod ext;
 mod ingest;
 mod media;
 mod send;
@@ -61,10 +63,20 @@ async fn main() -> Result<()> {
     tokio::spawn(client_http::sweep_uploads());
     calls::Calls::start(hub.clone(), account.clone());
     let sender = send::Sender::new(hub.clone(), account.clone());
+    ext::start(sender.clone(), config.ai.clone()).await;
+    let mcp_sender = sender.clone();
     let api = Arc::new(client_api::ClientApi { hub, account: account.clone(), sender });
     let state = Arc::new(web::AppState { config: config.clone(), started: Instant::now(), account, api });
 
-    let mut bindings = config.listen.iter().map(|a| (*a, web::router(state.clone()))).collect::<Vec<_>>();
+    // The MCP endpoint (ext/mcp.rs) is only served on loopback addresses.
+    let mut bindings = config
+        .listen
+        .iter()
+        .map(|a| {
+            let app = web::router(state.clone());
+            (*a, if a.ip().is_loopback() { app.merge(ext::mcp::router(mcp_sender.clone())) } else { app })
+        })
+        .collect::<Vec<_>>();
     if let Some(t) = &config.tailnet {
         bindings.push((t.proxy_listen, web::tailnet_router(state.clone(), t.owner_login.clone())));
         info!("cổng tailnet {} chỉ nhận login {}", t.proxy_listen, t.owner_login);

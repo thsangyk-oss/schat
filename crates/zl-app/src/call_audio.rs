@@ -223,7 +223,7 @@ impl Upsampler {
 }
 
 /// Device rate → 16 kHz: averages the input samples that fall into each output sample.
-struct Downsampler {
+pub(crate) struct Downsampler {
     ratio: f32,
     pos: f32,
     acc: f32,
@@ -231,11 +231,11 @@ struct Downsampler {
 }
 
 impl Downsampler {
-    fn new(rate: u32) -> Self {
+    pub(crate) fn new(rate: u32) -> Self {
         Self { ratio: rate.max(8000) as f32 / SAMPLE_RATE as f32, pos: 0.0, acc: 0.0, n: 0 }
     }
 
-    fn push(&mut self, x: f32) -> Option<f32> {
+    pub(crate) fn push(&mut self, x: f32) -> Option<f32> {
         self.acc += x;
         self.n += 1;
         self.pos += 1.0;
@@ -295,7 +295,7 @@ where
 }
 
 /// Input stream in the device's own format; `make(rate)` returns the mono sample reader.
-fn build_input<F, R>(dev: &cpal::Device, cfg: &cpal::SupportedStreamConfig, make: F) -> anyhow::Result<cpal::Stream>
+pub(crate) fn build_input<F, R>(dev: &cpal::Device, cfg: &cpal::SupportedStreamConfig, make: F) -> anyhow::Result<cpal::Stream>
 where
     F: FnOnce(u32) -> R,
     R: FnMut(&[f32]) + Send + 'static,

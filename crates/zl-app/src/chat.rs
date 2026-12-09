@@ -62,12 +62,26 @@ impl App {
     pub(crate) fn open_thread(&mut self, id: String) {
         let Some(t) = self.thread(&id).cloned() else { return };
         let same = self.current.as_deref() == Some(id.as_str());
+        // Leaving a chat with an unsent draft change: make sure the server has it.
+        if !same && self.ext.draft_timer.take().is_some() {
+            if let Some(prev) = self.current.clone() {
+                let text = self.ui.get_draft().to_string();
+                self.push_draft_of(prev, text);
+            }
+        }
         self.current = Some(id.clone());
         self.ui.set_selected_thread(id.clone().into());
         self.ui.set_show_chat(true);
         self.ui.set_thread_is_group(t.is_group);
         if !same {
+            self.cancel_edit();
+            self.ui.set_sticker_suggest(false);
             self.ui.set_draft("".into());
+            self.ui.set_thread_tg(crate::tg::is_tg(&id));
+            if !crate::tg::is_tg(&id) {
+                self.load_draft(&id);
+                self.load_presence(&id);
+            }
             self.ui.set_show_stickers(false);
             self.reply_to = None;
             self.ui.set_replying(false);
@@ -87,9 +101,11 @@ impl App {
             self.ui.set_can_send(true);
             self.msg_model.set_vec(Vec::new());
             self.load_history(id.clone(), None);
-            self.load_pinned();
-            if t.is_group {
-                self.load_group(id.clone());
+            if !crate::tg::is_tg(&id) {
+                self.load_pinned();
+                if t.is_group {
+                    self.load_group(id.clone());
+                }
             }
         }
         self.refresh_header();
@@ -198,12 +214,15 @@ impl App {
             (Some(t), _) => t,
             (None, Some(g)) if t.is_group => format!("{} thành viên", g.total_members),
             (None, _) if t.is_group => "Nhóm".into(),
-            (None, _) => "Trò chuyện cá nhân".into(),
+            (None, _) => self.presence_label(&id).unwrap_or_else(|| "Trò chuyện cá nhân".into()),
         };
         self.ui.set_thread_subtitle(subtitle.into());
     }
 
     pub(crate) fn load_history(&mut self, thread: String, before: Option<String>) {
+        if crate::tg::is_tg(&thread) {
+            return self.tg_load_history(thread, before);
+        }
         self.ui.set_loading(true);
         let older = before.is_some();
         self.req(Command::LoadHistory { thread: thread.clone(), before, limit: PAGE }, move |a, res| {
@@ -295,6 +314,9 @@ impl App {
 
     pub(crate) fn mark_read(&mut self) {
         let Some(thread) = self.current.clone() else { return };
+        if crate::tg::is_tg(&thread) {
+            return self.tg_mark_read();
+        }
         let unread = self.thread(&thread).map(|t| t.unread).unwrap_or(0);
         let Some(last) = self.messages.iter().rev().find(|m| !m.outgoing).map(|m| m.id.clone()) else { return };
         if unread == 0 {
@@ -539,6 +561,13 @@ impl App {
             MessageBody::Text { text, .. } => {
                 item.kind = "text".into();
                 item.text = text.clone().into();
+                // Feature "linkpreview": a card under a text with a link.
+                if let Some((url, title, desc, _image)) = self.link_preview_for(text) {
+                    item.kind = "link".into();
+                    item.link_url = url.into();
+                    let d: String = desc.chars().take(140).collect();
+                    item.link_title = if d.is_empty() { title } else { format!("{title}\n{d}") }.into();
+                }
             }
             MessageBody::Sticker { sticker_id, cate_id } => {
                 item.kind = "sticker".into();
@@ -620,8 +649,11 @@ impl App {
     fn on_draft(&mut self, text: String) {
         #[cfg(not(target_os = "android"))]
         crate::keylog::text("draft", &text);
+        self.draft_changed();
+        self.suggest_stickers(&text);
         // Typing indicator, at most every 5 s.
-        let due = self.last_typing.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
+        let due = self.last_typing.is_none_or(|t| t.elapsed() > Duration::from_secs(5))
+            && !self.current.as_deref().is_some_and(crate::tg::is_tg);
         if let (true, Some(thread), false) = (due, self.current.clone(), text.is_empty()) {
             self.last_typing = Some(Instant::now());
             self.fire(Command::Typing { thread }, "");
@@ -674,6 +706,14 @@ impl App {
         self.mention_model.set_vec(vec![]);
     }
 
+    /// Load the open chat's history again (older messages were added on the server).
+    pub(crate) fn reload_history(&mut self) {
+        let Some(t) = self.current.clone() else { return };
+        self.messages.clear();
+        self.msg_model.set_vec(Vec::new());
+        self.load_history(t, None);
+    }
+
     pub(crate) fn start_reply(&mut self, msg_id: &str) {
         let Some(m) = self.messages.iter().find(|m| m.id == msg_id).cloned() else { return };
         let name = if m.outgoing { "chính bạn".to_string() } else { m.sender_name.clone() };
@@ -686,10 +726,17 @@ impl App {
     pub(crate) fn cancel_reply(&mut self) {
         self.reply_to = None;
         self.ui.set_replying(false);
+        self.cancel_edit();
     }
 
     pub(crate) fn send_text(&mut self, text: String) {
         let text = text.trim().to_string();
+        if self.current.as_deref().is_some_and(crate::tg::is_tg) {
+            if !text.is_empty() {
+                self.tg_send(text);
+            }
+            return;
+        }
         let (Some(thread), Some(c)) = (self.current.clone(), self.client.clone()) else { return };
         if text.is_empty() {
             return;
@@ -887,10 +934,25 @@ impl App {
     /// Upload local files and send them to the open conversation.
     /// Send button / Enter: files waiting in the composer first, then the text.
     fn send_composer(&mut self, text: String) {
+        if !text.trim().is_empty() && self.send_edit(text.trim()) {
+            return;
+        }
+        let text = if self.feature_on("emoticon") { crate::features::emoticons_to_emoji(&text) } else { text };
+        self.ui.set_sticker_suggest(false);
+        if let Some(t) = self.current.clone() {
+            if self.feature_on("drafts") && self.ext.draft_sent.get(&t).is_some_and(|d| !d.is_empty()) {
+                self.ext.draft_sent.insert(t.clone(), String::new());
+                self.ext_call("drafts.set", serde_json::json!({ "thread": t, "text": "" }), |_, _| {});
+            }
+        }
         if !self.staged.is_empty() {
             let files = std::mem::take(&mut self.staged);
             self.rebuild_staged();
-            self.send_files(files);
+            if self.current.as_deref().is_some_and(crate::tg::is_tg) {
+                self.tg_send_files(files);
+            } else {
+                self.send_files(files);
+            }
         }
         if !text.trim().is_empty() {
             self.send_text(text);

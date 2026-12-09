@@ -4,7 +4,7 @@
 
 use anyhow::Result;
 use serde_json::{json, Value};
-use sha2::Digest;
+use sha2::{Digest, Sha256};
 
 use crate::param_cipher::ParamCipher;
 use crate::session::{obj, urlencode, Session, ZPW_TYPE, ZPW_VER};
@@ -191,4 +191,120 @@ pub fn unix_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// `POST {auth}/api/login/loginByPasswv2` — ParamCipher v2 body.
+///
+/// [O] Exact bundle flow (`signInPasswordV2`):
+/// ```text
+/// g = {phone_num, iso_country_code, password, cptch_token, cptch_answer, make_answer,
+///      language, logged_uids, computer_name, imei}
+/// if (enable_encrypt_param) { n = new N({phone, imei}); g.salt = n.salt; g.password = n.encryptPassword(t) }
+/// l && g.quest_cert = l;  c && g.cptch_cert = c;  h && g.last_uid = h;  m && g.viewerkey = m
+/// {params, enk} = encryptParam(g, "loginbypasswv2")
+/// le && (f.ref = window.location.origin)      // ← AFTER signing, NOT part of signkey
+/// POST {auth}/api/login/loginByPasswv2?_constructUrlParams(f)
+/// ```
+/// Key detail: `salt` replaces the password only; `ref` is added post-signature.
+pub async fn login_by_password(
+    s: &mut Session,
+    phone: &str,
+    password: &str,
+    iso: &str,
+) -> Result<Value> {
+    let salt = random_salt();
+    let pwd = encrypt_password(phone, &s.imei, password, &salt)?;
+    let client_time = unix_now();
+
+    // Field order and set must match `g` exactly — the signkey hashes sorted values.
+    //
+    // `logged_uids` is passed as the caller's value; the real client sends the stored
+    // uid list, and `null` when there is none. Sending the string "[]" changes both the
+    // signed payload and what the server expects to see.
+    let payload = obj(&[
+        ("phone_num", json!(phone)),
+        ("iso_country_code", json!(iso)),
+        ("password", json!(pwd)),
+        ("salt", json!(salt)),
+        ("cptch_token", json!("")),
+        ("cptch_answer", json!("")),
+        ("make_answer", json!(0)),
+        ("language", json!("en")),
+        ("logged_uids", json!(null)),
+        ("computer_name", json!(s.computer_name)),
+        ("imei", json!(s.imei)),
+    ]);
+
+    let cipher = ParamCipher::new(ZPW_TYPE, &s.imei, client_time)?;
+    let body = cipher.build_body(ZPW_TYPE, ZPW_VER, &payload, "loginbypasswv2")?;
+
+    // Signed set only — no `enk`, no `ref` (both are outside the hash server-side).
+    let query = flatten_query(&body);
+    let url = format!(
+        "{}/api/login/loginByPasswv2?{query}&ref={}",
+        s.domains.auth,
+        urlencode("https://chat.zalo.me")
+    );
+
+    let resp = s.post_form(&url, String::new()).await?;
+    let resp = s.maybe_decrypt(resp, cipher.key().as_bytes()).await;
+
+    // Surface an error code hidden inside the encrypted envelope.
+    let code = resp.get("error_code").and_then(|c| c.as_i64()).unwrap_or(0);
+    if code != 0 {
+        let msg = resp.get("error_message").and_then(|m| m.as_str()).unwrap_or("");
+        anyhow::bail!("login error {code}: {msg}");
+    }
+
+    if let Some(cfg) = resp.get("data") {
+        apply_login_config(s, cfg);
+    }
+    Ok(resp)
+}
+
+/// PasswordCipher (class N) — `re-notes/01_login.md` §2.2.
+///
+/// `enk = even(sha256_upper("{pwKey}-{phone}-{imei}-{salt}"))[0..16]
+///        + reverse(odd(sha256_upper(...)))[0..16]`
+/// `encryptPassword = base64(AES256CBC(enk, iv=0, salt + reverse(pwd)))`
+pub fn encrypt_password(phone: &str, imei: &str, password: &str, salt: &str) -> Result<String> {
+    const PW_KEY: &str = "9fc5vEW3";
+
+    let mut h = Sha256::new();
+    h.update(format!("{PW_KEY}-{phone}-{imei}-{salt}").as_bytes());
+    let hex = h.finalize().iter().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02X}");
+        acc
+    });
+
+    let even: Vec<char> = hex.chars().step_by(2).collect();
+    let odd: Vec<char> = hex.chars().skip(1).step_by(2).collect();
+    let enk: String = format!(
+        "{}{}",
+        even[..16].iter().collect::<String>(),
+        odd.iter().rev().take(16).collect::<String>()
+    );
+
+    let mut plain = salt.to_string();
+    plain.extend(password.chars().rev());
+
+    crate::crypto::encode_aes(enk.as_bytes(), &plain)
+}
+
+/// Salt generator for encrypt_password: 8 random alphanumerics.
+pub fn random_salt() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    const ALPHA: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(1)
+        ^ ((std::process::id() as u64) << 17);
+    let mut out = String::with_capacity(8);
+    for _ in 0..8 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        out.push(ALPHA[(seed >> 33) as usize % ALPHA.len()] as char);
+    }
+    out
 }

@@ -16,8 +16,10 @@ use uuid::Uuid;
 /// responses, events, frames), so the server still serves older clients: it never sends them a
 /// variant they do not know (see [`Event::known_to`]; v3 = calls, [`ServerMsg::Call`];
 /// v4 = channels; v5 = channel options and pins, [`Channel`]; v6 = recalled originals;
-/// v7 = app updates; v8 = polls; v9 = own profile).
-pub const PROTO_VERSION: u16 = 9;
+/// v7 = app updates; v8 = polls; v9 = own profile; v10 = extensions, [`Command::Ext`]).
+pub const PROTO_VERSION: u16 = 10;
+/// First protocol version with extension commands/events ([`Command::Ext`], [`Event::Ext`]).
+pub const EXT_VERSION: u16 = 10;
 /// First protocol version with voice calls.
 pub const CALLS_VERSION: u16 = 3;
 /// First protocol version with channels ([`ChannelV4`]).
@@ -155,6 +157,11 @@ pub enum Command {
     // -- v9 --------------------------------------------------------------------------------------
     /// This account's own id, name and avatar → [`RespData::Contact`].
     MyProfile,
+
+    // -- v10 -------------------------------------------------------------------------------------
+    /// An extension feature, by name ("<feature>.<action>") with JSON arguments → [`RespData::Json`].
+    /// New features go here so the enum does not grow for every one of them.
+    Ext { name: String, args: String },
 }
 
 // -- server → client ---------------------------------------------------------------------------
@@ -200,6 +207,9 @@ pub enum RespData {
     Update(Option<UpdateInfo>),
     // -- v8 --
     Poll(PollDetail),
+    // -- v10 --
+    /// Result of [`Command::Ext`].
+    Json(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
@@ -246,6 +256,9 @@ pub enum Event {
     // -- v5 --
     /// The channel list changed (the full new list, with options).
     ChannelsUpdated(Vec<Channel>),
+    // -- v10 --
+    /// An extension feature's event ("features", "draft", "watch.hit", …) with a JSON payload.
+    Ext { name: String, json: String },
 }
 
 impl Event {
@@ -269,6 +282,7 @@ impl Event {
             // v5 clients get the same change as `ChannelsUpdated`.
             Event::ChannelsChanged(_) => version == CHANNELS_VERSION,
             Event::ChannelsUpdated(_) => version >= CHANNEL_OPTS_VERSION,
+            Event::Ext { .. } => version >= EXT_VERSION,
         }
     }
 }

@@ -185,7 +185,7 @@ impl App {
         platform::notify(&m.thread, &title, &body, !s.sound);
     }
 
-    fn window_focused(&self) -> bool {
+    pub(crate) fn window_focused(&self) -> bool {
         #[cfg(not(target_os = "android"))]
         {
             use slint::winit_030::WinitWindowAccessor;

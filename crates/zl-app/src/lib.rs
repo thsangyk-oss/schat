@@ -13,6 +13,9 @@ mod call_audio;
 mod calls;
 mod channels;
 mod chat;
+mod features;
+mod tg;
+mod voice;
 #[cfg(not(target_os = "android"))]
 mod clip;
 mod images;
@@ -141,11 +144,31 @@ pub(crate) struct Settings {
     pub bubbles: bool,
     pub bubble_threads: Vec<String>,
     pub bubble_pos: Option<(i32, i32)>,
+    /// Features that live only on this device (features.rs): app lock, emoticons, Telegram.
+    pub local_features: HashMap<String, bool>,
+    /// App lock: salted SHA-256 of the PIN ("" = no PIN), and minutes in the background before
+    /// it locks again.
+    pub lock_pin: String,
+    pub lock_after_min: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { dark: None, notify: true, preview: true, sound: true, when_focused: true, groups: 0, snooze_until: 0, bubbles: false, bubble_threads: Vec::new(), bubble_pos: None }
+        Self {
+            dark: None,
+            notify: true,
+            preview: true,
+            sound: true,
+            when_focused: true,
+            groups: 0,
+            snooze_until: 0,
+            bubbles: false,
+            bubble_threads: Vec::new(),
+            bubble_pos: None,
+            local_features: HashMap::new(),
+            lock_pin: String::new(),
+            lock_after_min: 5,
+        }
     }
 }
 
@@ -247,6 +270,13 @@ pub(crate) struct App {
     // chat bubbles (see bubbles.rs)
     #[cfg(windows)]
     pub bubbles: bubbles::BubbleState,
+    // extension features (see features.rs) and voice recording (voice.rs)
+    pub ext: features::ExtUi,
+    pub voice: Option<voice::Recording>,
+    // Telegram tab (see tg.rs)
+    pub tg: tg::TgUi,
+    /// App lock: when the window went to the background.
+    pub hidden_since: Option<Instant>,
 }
 
 /// Android entry point (NativeActivity via android-activity).
@@ -497,10 +527,22 @@ pub fn run() -> anyhow::Result<()> {
         snip: Default::default(),
         #[cfg(windows)]
         bubbles: Default::default(),
+        ext: features::ExtUi::new(&ui),
+        voice: None,
+        tg: Default::default(),
+        hidden_since: None,
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     wire_callbacks(&ui);
-    with_app(|a| a.init_settings_ui());
+    with_app(|a| {
+        a.init_settings_ui();
+        a.lock_now();
+        a.tg_start();
+    });
+    // App lock: watch for the window coming back from the background.
+    let lock_timer = slint::Timer::default();
+    lock_timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), || with_app(|a| a.lock_tick()));
+    std::mem::forget(lock_timer);
 
     match ClientConfig::load() {
         Some(cfg) => with_app(|a| {
@@ -613,6 +655,16 @@ fn wire_callbacks(ui: &AppWindow) {
     });
     chat::wire(ui);
     panels::wire(ui);
+    features::wire(ui);
+    ui.on_unlock(|pin| {
+        with_app(|a| {
+            if a.check_pin(&pin) {
+                a.ui.set_locked(false);
+            } else {
+                a.toast("Sai mã PIN".into());
+            }
+        })
+    });
 }
 
 impl App {
@@ -859,6 +911,7 @@ impl App {
                     self.load_group(group);
                 }
             }
+            Event::Ext { name, json } => self.on_ext_event(&name, &json),
         }
     }
 
@@ -895,6 +948,21 @@ impl App {
     // -- thread list ----------------------------------------------------------------------
 
     fn in_folder(&self, t: &ThreadSummary, folder: i32) -> bool {
+        if self.thread_hidden(&t.id) {
+            return false;
+        }
+        // Telegram chats: their own folder, plus "Tất cả"/"Chưa đọc" when the user wants them there.
+        if tg::is_tg(&t.id) {
+            return match folder {
+                6 => true,
+                0 => self.feature_on("telegram_in_all"),
+                1 => self.feature_on("telegram_in_all") && t.unread > 0,
+                _ => false,
+            };
+        }
+        if folder == 6 {
+            return false;
+        }
         if folder == channels::FOLDER_CHANNELS {
             // Channels hold exactly what the user put in them, archived or not.
             return self.shown_channel().is_some_and(|c| c.threads.contains(&t.id));
@@ -914,14 +982,22 @@ impl App {
         self.threads.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_msg_ts_ms.cmp(&a.last_msg_ts_ms)));
         let filter = util::fold(&self.ui.get_filter());
         let folder = self.ui.get_folder();
+        let all: Vec<ThreadSummary> = if self.tg_on() {
+            let mut v = self.threads.clone();
+            v.extend(self.tg.threads.iter().cloned());
+            v.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_msg_ts_ms.cmp(&a.last_msg_ts_ms)));
+            v
+        } else {
+            self.threads.clone()
+        };
         let mut counts: Vec<i32> = (0..5)
-            .map(|f| self.threads.iter().filter(|t| t.unread > 0 && !t.muted && self.in_folder(t, f)).count() as i32)
+            .map(|f| all.iter().filter(|t| t.unread > 0 && !t.muted && self.in_folder(t, f)).count() as i32)
             .collect();
         counts.push(self.channels_unread());
+        counts.push(self.tg.threads.iter().filter(|t| t.unread > 0 && !t.muted).count() as i32);
         self.rebuild_channel_items();
         self.ui.set_folder_counts(ModelRc::new(VecModel::from(counts)));
-        let visible: Vec<ThreadSummary> = self
-            .threads
+        let visible: Vec<ThreadSummary> = all
             .iter()
             .filter(|t| self.in_folder(t, folder))
             .filter(|t| filter.is_empty() || util::fold(&t.name).contains(&filter))
@@ -978,7 +1054,8 @@ impl App {
         });
     }
 
-    fn load_my_profile(&self) {
+    fn load_my_profile(&mut self) {
+        self.load_features();
         self.req(Command::MyProfile, |a, res| {
             if let Ok(RespData::Contact(me)) = res {
                 a.my_avatar = me.avatar;
@@ -1006,6 +1083,9 @@ impl App {
     }
 
     pub(crate) fn thread(&self, id: &str) -> Option<&ThreadSummary> {
+        if tg::is_tg(id) {
+            return self.tg.threads.iter().find(|t| t.id == id);
+        }
         self.threads.iter().find(|t| t.id == id)
     }
 }

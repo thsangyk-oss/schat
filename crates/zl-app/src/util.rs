@@ -143,6 +143,16 @@ pub fn load_settings() -> crate::Settings {
             let (x, y) = v.split_once(',')?;
             Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
         }),
+        local_features: get("local_features")
+            .map(|v| {
+                v.split(',')
+                    .filter_map(|kv| kv.split_once(':'))
+                    .map(|(k, v)| (k.trim().to_string(), v.trim() == "1"))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        lock_pin: get("lock_pin").unwrap_or_default(),
+        lock_after_min: get("lock_after").and_then(|v| v.parse().ok()).unwrap_or(5),
     }
 }
 
@@ -162,6 +172,11 @@ pub fn save_settings(s: &crate::Settings) {
     if let Some((x, y)) = s.bubble_pos {
         out.push_str(&format!("bubble_pos={x},{y}\n"));
     }
+    let mut local: Vec<String> = s.local_features.iter().map(|(k, v)| format!("{k}:{}", u8::from(*v))).collect();
+    local.sort();
+    out.push_str(&format!("local_features={}\n", local.join(",")));
+    out.push_str(&format!("lock_pin={}\n", s.lock_pin));
+    out.push_str(&format!("lock_after={}\n", s.lock_after_min));
     let path = settings_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -399,8 +414,68 @@ fn civil(days: i64) -> (i32, u32, u32) {
     (y, m, d)
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// "20:30 05/12/2026".
+pub fn when_label(ts_ms: i64) -> String {
+    let (y, mo, d, h, mi, _) = local(ts_ms);
+    format!("{h:02}:{mi:02} {d:02}/{mo:02}/{y}")
+}
+
+/// Days since 1970-01-01 of a civil date (inverse of `civil`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// A local time typed by the user: "20:30", "20:30 5/12", "20:30 05/12/2026", "5/12 20:30"
+/// (a bare time already past means tomorrow) → ms since the epoch.
+pub fn parse_when(s: &str) -> Option<i64> {
+    let mut time: Option<(i64, i64)> = None;
+    let mut date: Option<(i64, i64, Option<i64>)> = None;
+    for tok in s.split_whitespace() {
+        if let Some((h, m)) = tok.split_once([':', 'h', 'g']) {
+            let h: i64 = h.parse().ok()?;
+            let m: i64 = if m.is_empty() { 0 } else { m.parse().ok()? };
+            if !(0..24).contains(&h) || !(0..60).contains(&m) {
+                return None;
+            }
+            time = Some((h, m));
+        } else if tok.contains('/') || tok.contains('-') {
+            let p: Vec<i64> = tok.split(['/', '-']).filter_map(|x| x.parse().ok()).collect();
+            date = match p.as_slice() {
+                [d, m] => Some((*d, *m, None)),
+                [d, m, y] if *y < 100 => Some((*d, *m, Some(2000 + y))),
+                [d, m, y] => Some((*d, *m, Some(*y))),
+                _ => return None,
+            };
+        } else {
+            return None;
+        }
+    }
+    let (h, mi) = time?;
+    let now = now_ms();
+    let Some((d, m, y)) = date else { return Some(next_local_time(h, mi)) };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let (cy, ..) = local(now);
+    let mut year = y.unwrap_or(i64::from(cy));
+    let at = |year: i64| {
+        let local_s = days_from_civil(year, m, d) * 86_400 + h * 3600 + mi * 60;
+        (local_s - utc_offset(local_s)) * 1000
+    };
+    if y.is_none() && at(year) < now {
+        year += 1;
+    }
+    Some(at(year))
 }
 
 pub fn clock(ts_ms: i64) -> String {

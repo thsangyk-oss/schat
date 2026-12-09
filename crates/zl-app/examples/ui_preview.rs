@@ -7,7 +7,7 @@ use std::rc::Rc;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, VecModel};
-use zl_app::{AppWindow, ChannelItem, StagedItem, PollOptionItem, ContactItem, MsgItem, ReactionChip, SearchItem, Theme, ThreadItem};
+use zl_app::{AppWindow, ExtRow, ChannelItem, StagedItem, PollOptionItem, ContactItem, MsgItem, ReactionChip, SearchItem, Theme, ThreadItem};
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -340,6 +340,35 @@ fn main() -> anyhow::Result<()> {
         opt("2", "Thứ 3 – BS Lan", 2, 0.33, false, true, "Hùng, Minh"),
         opt("3", "Thứ 4 – BS Minh", 1, 0.17, false, false, "Hà"),
     ])));
+    // -- extension feature page (features.rs builds these rows)
+    let er = |id: &str, kind: &str, title: &str, detail: &str, checked: bool| ExtRow {
+        id: s(id), kind: s(kind), title: s(title), detail: s(detail), checked, ..Default::default()
+    };
+    ui.set_ext_title(s("Tính năng mở rộng"));
+    ui.set_ext_subtitle(s("Bật/tắt từng tính năng; đồng bộ mọi máy"));
+    ui.set_ext_rows(ModelRc::new(VecModel::from(vec![
+        er("", "header", "Zalo", "", false),
+        er("f:history", "toggle", "Tải tin cũ từ cloud Zalo", "Cuộn lên hết tin của nhóm thì tải thêm", true),
+        er("f:schedule", "toggle", "Hẹn giờ gửi tin", "Server gửi đúng giờ kể cả khi mọi máy đều tắt", true),
+        er("f:reminder", "toggle", "Nhắc hẹn", "", true),
+        ExtRow { action: s("chevron"), ..er("p:reminders", "button", "    Danh sách nhắc hẹn", "", false) },
+        er("", "header", "Riêng tư", "", false),
+        er("f:privacy_seen", "toggle", "Không gửi \"Đã xem\"", "Người gửi không biết bạn đã đọc", false),
+        ExtRow { action: s("Hủy"), ..er("x", "item", "Chúc mừng sinh nhật!", "08:00 25/12/2026", false) },
+        ExtRow { value: s("20:30"), ..er("when", "input", "Thời điểm", "VD: 20:30", false) },
+        ExtRow { action: s("20:00"), value: s("Sáng mai 8:00"), ..er("when-chip", "chips", "Sau 30 phút", "Sau 1 giờ", false) },
+        er("add", "primary", "Hẹn giờ gửi", "", false),
+        ExtRow { value: s("60"), ..er("", "bar", "Lan", "120", true) },
+        ExtRow { value: s("Tóm tắt: nhóm hẹn họp lúc 9h sáng thứ Hai."), ..er("", "text", "Trả lời", "", false) },
+    ])));
+    ui.set_panel(s("ext"));
+    render(&window, 1200, 780, &format!("{out}/desktop-ext.png"));
+    ui.global::<Theme>().set_mobile(true);
+    render(&window, 400, 820, &format!("{out}/phone-ext.png"));
+    ui.global::<Theme>().set_mobile(false);
+    ui.set_locked(true);
+    render(&window, 400, 820, &format!("{out}/phone-locked.png"));
+    ui.set_locked(false);
     ui.set_panel(s("poll"));
     render(&window, 1200, 780, &format!("{out}/desktop-poll.png"));
     ui.global::<Theme>().set_mobile(true);

@@ -137,6 +137,41 @@ impl Hub {
         Ok(seq)
     }
 
+    /// Store an old message (history from Zalo's cloud): no unread count, no event; clients see
+    /// it when they load history. Returns whether it was new.
+    pub async fn import_old(&self, thread_id: &str, m: &chat::ChatMessage) -> Result<bool> {
+        if undo_target(m).is_some() {
+            return Ok(false);
+        }
+        let mut m = m.clone();
+        if m.id.is_empty() {
+            m.id = format!("{}_{}", thread_id, m.ts);
+        }
+        let mut msg = convert::message(thread_id, &m);
+        let wants = media::wanted(&m);
+        // Old media: thumbnails now, originals on demand.
+        media::initial_states(&mut msg, &wants, true);
+        let chat_json = serde_json::to_string(&m)?;
+        let (msg_id, thread, kind) = (m.id.clone(), thread_id.to_string(), format!("{:?}", m.kind));
+        let new = self
+            .db
+            .run(move |db| {
+                let new = db.import_message(&msg, &chat_json)?;
+                if new {
+                    for w in &wants {
+                        let state = if w.role == "original" && !w.always { "WaitingForWifi" } else { "Pending" };
+                        db.enqueue_media(&msg_id, w.role, &thread, &kind, &w.url, w.always, state)?;
+                    }
+                }
+                Ok(new)
+            })
+            .await?;
+        if new {
+            self.media_wake.notify_one();
+        }
+        Ok(new)
+    }
+
     /// A message we stored as a placeholder (our own send: zalo-core's local echo has kind
     /// "unknown") arrived again in full, e.g. Zalo's 501/521 echo: store the full one, fetch its
     /// media and tell clients.

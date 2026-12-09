@@ -134,6 +134,12 @@ fn dispatch(u: Update) {
     }
     match u {
         Update::Event(Event::MessageNew(m)) => notify(&m),
+        // Reminders and keyword alerts from the server (features.rs).
+        Update::Event(Event::Ext { name, json }) => {
+            if let Some((thread, title, body)) = crate::features::ext_notification(&name, &json) {
+                platform::notify(&thread, &title, &body, false);
+            }
+        }
         Update::Call(c) if c.phase == CallPhase::Ringing && !c.here => {
             let kind = if c.video { "video" } else { "thoại" };
             platform::notify_call(&c.name, &format!("Cuộc gọi {kind} đến"));

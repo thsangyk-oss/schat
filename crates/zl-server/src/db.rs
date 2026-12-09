@@ -234,7 +234,7 @@ impl Db {
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         let mut guard = self.0.lock().map_err(|_| anyhow::anyhow!("zl.db mutex poisoned"))?;
         f(&mut guard)
     }

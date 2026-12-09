@@ -54,6 +54,14 @@ impl App {
 
     fn act(&mut self, kind: &str, arg: String) {
         let thread = self.current.clone().unwrap_or_default();
+        // Telegram chats (tg.rs) only do what Telegram supports here.
+        if crate::tg::is_tg(&thread)
+            && matches!(kind, "reply" | "forward" | "pin" | "unpin" | "recall" | "delete-me" | "edit" | "save-msg" | "doc-preview" | "save-media" | "voice" | "call" | "info-pinned")
+        {
+            self.ui.set_sheet("".into());
+            self.toast("Chưa hỗ trợ với Telegram".into());
+            return;
+        }
         let msg = |id: &str| MsgRef { thread: thread.clone(), msg_id: id.to_string() };
         let close_sheet = |a: &mut App| a.ui.set_sheet("".into());
         match kind {
@@ -94,6 +102,37 @@ impl App {
             "save-media" => {
                 close_sheet(self);
                 self.save_media(&arg);
+            }
+            // extension features (features.rs)
+            "edit" => {
+                close_sheet(self);
+                self.start_edit(&arg);
+            }
+            "save-msg" => {
+                close_sheet(self);
+                self.save_message(&arg);
+            }
+            "translate" => {
+                close_sheet(self);
+                self.translate_message(&arg);
+            }
+            "doc-preview" => {
+                close_sheet(self);
+                self.preview_document(&arg);
+            }
+            "thread-tools" => {
+                close_sheet(self);
+                let t = if arg.is_empty() { thread.clone() } else { arg };
+                if !t.is_empty() {
+                    self.ext.back.clear();
+                    self.ext.page = None;
+                    self.open_ext(crate::features::Page::Tools(t));
+                }
+            }
+            "voice" => self.voice_action(&arg),
+            "sticker-suggest" => {
+                self.ui.set_sticker_suggest(false);
+                self.ui.set_draft("".into());
             }
             // conversation list menu / info panel
             "thread-pin" => {
@@ -266,6 +305,18 @@ impl App {
         self.ui.set_menu_can_copy(matches!(m.body, MessageBody::Text { .. } | MessageBody::Link { .. }) && !m.recalled);
         self.ui.set_menu_pinned(pinned);
         self.ui.set_menu_has_media(matches!(m.body, MessageBody::Media { .. }) && !m.recalled);
+        self.ui.set_menu_can_edit(self.can_edit(&m));
+        self.ui.set_menu_can_save(self.feature_on("saved") && !m.recalled);
+        self.ui.set_menu_can_translate(
+            self.feature_on("translate") && !m.recalled && matches!(m.body, MessageBody::Text { .. } | MessageBody::Media { .. }),
+        );
+        let is_doc = matches!(&m.body, MessageBody::Media { items, .. } if items.len() == 1
+            && items[0].kind == zl_client_core::zl_proto::MediaKind::File
+            && items[0].file_name.as_deref().is_some_and(|n| {
+                let ext = n.rsplit('.').next().unwrap_or("").to_lowercase();
+                matches!(ext.as_str(), "pdf" | "doc" | "docx" | "xls" | "xlsx" | "xlsm" | "csv" | "tsv" | "ppt" | "pptx" | "odt" | "ods" | "odp" | "rtf" | "txt" | "md" | "json")
+            }));
+        self.ui.set_menu_has_doc(self.feature_on("docpreview") && is_doc && !m.recalled);
         let sender = if m.outgoing { "Bạn".to_string() } else { m.sender_name.clone() };
         self.ui.set_menu_msg_sender(sender.into());
         self.ui.set_menu_msg_id(id.into());
@@ -273,6 +324,9 @@ impl App {
     }
 
     pub(crate) fn show_thread_menu(&mut self, id: String) {
+        if crate::tg::is_tg(&id) {
+            return;
+        }
         let Some(t) = self.thread(&id).cloned() else { return };
         self.menu_thread = Some(id.clone());
         self.ui.set_menu_thread_id(id.clone().into());
@@ -759,6 +813,27 @@ impl App {
                     return;
                 }
                 a.ui.set_search_loading(true);
+                // Feature "advsearch": from:, after:, before:, has:, in: filters.
+                let advanced = query.split_whitespace().any(|w| {
+                    w.split_once(':').is_some_and(|(k, _)| matches!(util::fold(k).as_str(), "from" | "tu" | "in" | "after" | "sau" | "before" | "truoc" | "has" | "co"))
+                });
+                if advanced && a.feature_on("advsearch") {
+                    let args = serde_json::json!({ "query": query, "thread": thread, "limit": 100 });
+                    a.ext_call("search.adv", args, move |a, res| {
+                        if a.search_gen != gen {
+                            return;
+                        }
+                        a.ui.set_search_loading(false);
+                        match res {
+                            Ok(v) => {
+                                a.search_hits = serde_json::from_value(v["messages"].clone()).unwrap_or_default();
+                                a.rebuild_search();
+                            }
+                            Err(e) => a.toast(format!("Tìm kiếm lỗi: {e}")),
+                        }
+                    });
+                    return;
+                }
                 a.req(Command::Search { query, thread, limit: 100 }, move |a, res| {
                     if a.search_gen != gen {
                         return;
@@ -811,7 +886,7 @@ impl App {
         self.search_model.set_vec(items);
     }
 
-    fn open_search_hit(&mut self, id: String, thread: String) {
+    pub(crate) fn open_search_hit(&mut self, id: String, thread: String) {
         self.ui.set_panel("".into());
         if self.current.as_deref() != Some(thread.as_str()) {
             self.open_thread(thread);
@@ -847,7 +922,7 @@ impl App {
         self.rebuild_stickers();
     }
 
-    fn load_stickers(&mut self, cate: u64, keyword: Option<String>) {
+    pub(crate) fn load_stickers(&mut self, cate: u64, keyword: Option<String>) {
         if keyword.as_deref().is_some_and(|k| k.trim().is_empty()) {
             return;
         }

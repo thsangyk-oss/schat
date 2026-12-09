@@ -262,6 +262,23 @@ document.addEventListener("DOMContentLoaded", () => {
   route();
   $("btn-qr").addEventListener("click", () => action("/admin/api/zalo/qr"));
   $("btn-qr-cancel").addEventListener("click", () => action("/admin/api/zalo/qr/cancel"));
+  $("pw-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const err = $("zalo-error");
+    show(err, false);
+    try {
+      const r = await fetch("/admin/api/zalo/password", {
+        method: "POST",
+        headers: { "X-ZL-Admin": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: $("pw-phone").value, password: $("pw-pass").value }),
+      });
+      $("pw-pass").value = "";
+      if (!r.ok) throw new Error(await r.text() || "HTTP " + r.status);
+    } catch (e) {
+      err.textContent = e.message;
+      show(err, true);
+    }
+  });
   $("btn-logout").addEventListener("click", () => action("/admin/api/zalo/logout",
     "Đăng xuất Zalo khỏi server? Server sẽ ngừng nhận tin cho tới khi quét QR lại."));
   refresh();

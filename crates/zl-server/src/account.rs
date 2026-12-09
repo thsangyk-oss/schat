@@ -203,6 +203,36 @@ impl ZaloAccount {
         Ok(())
     }
 
+    /// Sign in with phone number and password (feature "pwlogin"; Zalo may ask for a captcha,
+    /// which this cannot answer — then use the QR code).
+    pub async fn password_login(&self, phone: &str, password: &str) -> Result<()> {
+        if self.view.borrow().state == AccountState::Online {
+            anyhow::bail!("Đang đăng nhập rồi; đăng xuất trước");
+        }
+        self.cancel_qr().await;
+        let mut s = self.session.lock().await;
+        s.logout();
+        s.clear_expired();
+        login::login_by_password(&mut s, phone.trim(), password, "VN").await.map_err(|e| anyhow::anyhow!(user_message(&format!("{e:#}"))))?;
+        match login::get_login_info(&s).await {
+            Ok(info) => {
+                if let Some(cfg) = info.get("data") {
+                    login::apply_login_config(&mut s, cfg);
+                    s.apply_server_info(cfg);
+                }
+            }
+            Err(e) => warn!("getLoginInfo sau đăng nhập mật khẩu lỗi: {e:#}"),
+        }
+        let _ = s.sync_profile_me().await;
+        if let SessionStatus::Expired = s.session_status().await {
+            anyhow::bail!("Zalo không chấp nhận phiên vừa tạo; hãy đăng nhập bằng mã QR");
+        }
+        s.save_to_file(SESSION_FILE).context("lưu session.json")?;
+        info!("đăng nhập Zalo bằng mật khẩu thành công");
+        self.publish_from(&s, AccountState::Online);
+        Ok(())
+    }
+
     async fn run_qr_flow(self: Arc<Self>) {
         if let Err(e) = self.qr_flow().await {
             let msg = format!("{e:#}");

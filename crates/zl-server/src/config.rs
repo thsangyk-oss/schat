@@ -18,6 +18,21 @@ pub struct Config {
     /// Access from other tailnet devices through `tailscale serve`.
     #[serde(default)]
     pub tailnet: Option<TailnetConfig>,
+    /// AI features (summaries, translation, auto-reply): an OpenAI-compatible endpoint.
+    #[serde(default)]
+    pub ai: Option<AiConfig>,
+}
+
+/// An OpenAI-compatible chat endpoint (`<url>/chat/completions`), e.g. a local gateway.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiConfig {
+    /// Base URL ending in `/v1`, e.g. `http://127.0.0.1:8000/v1`.
+    pub url: String,
+    #[serde(default)]
+    pub api_key: String,
+    /// Model name the endpoint understands.
+    pub model: String,
 }
 
 /// `tailscale serve` terminates tailnet connections and proxies them to `proxy_listen`, adding
@@ -44,7 +59,7 @@ fn default_data_dir() -> PathBuf {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { listen: default_listen(), data_dir: default_data_dir(), tailnet: None }
+        Self { listen: default_listen(), data_dir: default_data_dir(), tailnet: None, ai: None }
     }
 }
 

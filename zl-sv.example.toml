@@ -7,3 +7,9 @@ listen = ["127.0.0.1:7788"]
 
 # Zalo session, message databases and media (created with mode 0700).
 # data_dir = "/home/user/.local/share/zl-sv"
+
+# AI features (summaries, translation, auto-reply) through an OpenAI-compatible endpoint.
+# [ai]
+# url = "http://127.0.0.1:8000/v1"
+# api_key = "..."
+# model = "provider/model"

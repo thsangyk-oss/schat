@@ -38,6 +38,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/admin/api/zalo/qr", post(zalo_start_qr))
         .route("/admin/api/zalo/qr/cancel", post(zalo_cancel_qr))
         .route("/admin/api/zalo/logout", post(zalo_logout))
+        .route("/admin/api/zalo/password", post(zalo_password))
         .route("/admin/api/devices", post(device_create))
         .route("/admin/api/devices/{id}/revoke", post(device_revoke))
         .route("/admin/api/settings", post(settings_update))
@@ -216,6 +217,23 @@ async fn zalo_start_qr(State(st): State<Arc<AppState>>) -> Response {
 async fn zalo_cancel_qr(State(st): State<Arc<AppState>>) -> StatusCode {
     st.account.cancel_qr().await;
     StatusCode::NO_CONTENT
+}
+
+#[derive(serde::Deserialize)]
+struct PasswordLogin {
+    phone: String,
+    password: String,
+}
+
+/// Feature "pwlogin": phone + password instead of the QR code.
+async fn zalo_password(State(st): State<Arc<AppState>>, Json(p): Json<PasswordLogin>) -> Response {
+    if !crate::ext::on("pwlogin") {
+        return (StatusCode::FORBIDDEN, "Đăng nhập bằng mật khẩu đang tắt (app: Cài đặt → Tính năng mở rộng)").into_response();
+    }
+    match st.account.password_login(&p.phone, &p.password).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
 }
 
 async fn zalo_logout(State(st): State<Arc<AppState>>) -> Response {

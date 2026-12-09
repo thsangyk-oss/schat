@@ -1,0 +1,201 @@
+// Pages of the extension features, described row by row from Rust (src/features.rs): one
+// component draws them all, so a new feature page needs no new Slint.
+//
+// Row kinds:
+//   header  – section title (`title`)
+//   toggle  – on/off switch (`title`, `detail`, `checked`) → toggled(id, value)
+//   button  – menu row (`title`, `detail`, `danger`, `icon`) → clicked(id)
+//   item    – two-line entry (`title`, `detail`), tap → clicked(id); `action` adds a trailing
+//             text button → clicked(id + "#action")
+//   text    – a block of selectable text (`value`; `title` above it in small print)
+//   input   – one-line field (`title` label, `detail` placeholder, `value`) → edited(id, text);
+//             Enter → clicked(id)
+//   area    – multi-line field, same callbacks as input
+//   chips   – up to four quick choices labelled by `title`, `detail`, `action`, `value` (empty =
+//             none), tap → clicked(id + "#" + index)
+//   bar     – a horizontal bar (`checked` = accent), `value` = 0..100, `title` left, `detail` right
+//   primary – a big button (`title`) → clicked(id)
+//   gap     – some space
+
+import { Theme, Icon, MenuRow, ToggleRow, SectionHeader, Divider, PrimaryButton } from "theme.slint";
+
+export struct ExtRow {
+    id: string,
+    kind: string,
+    title: string,
+    detail: string,
+    value: string,
+    checked: bool,
+    danger: bool,
+    action: string,
+    icon: image,
+}
+
+component ExtField inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <string> value;
+    in property <bool> multi;
+    callback edited(string);
+    callback accepted();
+    height: col.preferred-height + 12px;
+    col := VerticalLayout {
+        x: 18px;
+        y: 6px;
+        width: parent.width - 36px;
+        spacing: 6px;
+        if root.label != "": Text { text: root.label; color: Theme.text2; font-size: Theme.fs-small; font-weight: 600; wrap: word-wrap; }
+        Rectangle {
+            height: root.multi ? max(110px, input.preferred-height + 20px) : (Theme.mobile ? 48px : 42px);
+            border-radius: 10px;
+            background: Theme.surface2;
+            border-width: input.has-focus ? 1.5px : 1px;
+            border-color: input.has-focus ? Theme.accent : Theme.divider;
+            if input.text == "": Text {
+                x: 12px;
+                y: root.multi ? 10px : 0;
+                text: root.placeholder;
+                color: Theme.text3;
+                font-size: Theme.fs;
+                vertical-alignment: root.multi ? top : center;
+                height: root.multi ? self.preferred-height : parent.height;
+                width: parent.width - 24px;
+                wrap: word-wrap;
+            }
+            input := TextInput {
+                x: 12px;
+                y: root.multi ? 10px : 0;
+                width: parent.width - 24px;
+                height: root.multi ? max(self.preferred-height, parent.height - 20px) : parent.height;
+                text: root.value;
+                color: Theme.text;
+                font-size: Theme.fs;
+                vertical-alignment: root.multi ? top : center;
+                single-line: !root.multi;
+                wrap: root.multi ? word-wrap : no-wrap;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+            }
+        }
+    }
+}
+
+export component ExtList inherits Flickable {
+    in property <[ExtRow]> rows;
+    callback clicked(string);
+    callback toggled(string, bool);
+    callback edited(string, string);
+    content-height: list.preferred-height;
+    list := VerticalLayout {
+        width: root.width;
+        padding-bottom: 16px;
+        for r in root.rows: VerticalLayout {
+            if r.kind == "header": VerticalLayout {
+                Rectangle { height: 8px; background: Theme.chat-bg; }
+                SectionHeader { text: r.title; }
+            }
+            if r.kind == "toggle": ToggleRow { text: r.title; detail: r.detail; checked: r.checked; toggled(v) => { root.toggled(r.id, v); } }
+            if r.kind == "button": MenuRow {
+                icon: r.icon;
+                has-icon: r.icon.width > 0;
+                text: r.title;
+                detail: r.detail;
+                danger: r.danger;
+                chevron: r.action == "chevron";
+                clicked => { root.clicked(r.id); }
+            }
+            if r.kind == "item": Rectangle {
+                height: max(Theme.mobile ? 60px : 52px, item-col.preferred-height + 16px);
+                background: ita.pressed ? Theme.pressed : ita.has-hover ? Theme.hover : transparent;
+                ita := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(r.id); } }
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    item-col := VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text { text: r.title; color: r.danger ? Theme.danger : Theme.text; font-size: Theme.fs; wrap: word-wrap; }
+                        if r.detail != "": Text { text: r.detail; color: Theme.text2; font-size: Theme.fs-small; wrap: word-wrap; }
+                    }
+                    if r.action != "": Rectangle {
+                        width: act-t.preferred-width + 20px;
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 16px;
+                        background: aa.pressed ? Theme.pressed : aa.has-hover ? Theme.hover : transparent;
+                        aa := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(r.id + "#action"); } }
+                        act-t := Text { text: r.action; color: r.danger ? Theme.danger : Theme.accent; font-size: Theme.fs-small; font-weight: 600; }
+                    }
+                }
+            }
+            if r.kind == "text": VerticalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 4px;
+                if r.title != "": Text { text: r.title; color: Theme.text2; font-size: Theme.fs-small; font-weight: 600; wrap: word-wrap; }
+                TextInput {
+                    text: r.value;
+                    read-only: true;
+                    wrap: word-wrap;
+                    color: r.danger ? Theme.danger : Theme.text;
+                    font-size: Theme.fs;
+                    selection-background-color: Theme.accent.with-alpha(0.35);
+                }
+            }
+            if r.kind == "input": ExtField { label: r.title; placeholder: r.detail; value: r.value; edited(t) => { root.edited(r.id, t); } accepted => { root.clicked(r.id); } }
+            if r.kind == "area": ExtField { multi: true; label: r.title; placeholder: r.detail; value: r.value; edited(t) => { root.edited(r.id, t); } }
+            if r.kind == "chips": Rectangle {
+                property <[string]> labels: [];
+                height: chips-flow.preferred-height + 12px;
+                chips-flow := HorizontalLayout {
+                    x: 18px;
+                    y: 6px;
+                    spacing: 8px;
+                    alignment: start;
+                    // up to six quick choices, separated by "|" in `value`
+                    for c[i] in [r.title, r.detail, r.action, r.value, "", ""]: Rectangle {
+                        visible: c != "";
+                        width: c == "" ? 0 : ct.preferred-width + 24px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: cta.pressed ? Theme.pressed : Theme.surface2;
+                        border-width: 1px;
+                        border-color: Theme.divider;
+                        cta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(r.id + "#" + i); } }
+                        ct := Text { text: c; color: Theme.text; font-size: Theme.fs-small; }
+                    }
+                }
+            }
+            if r.kind == "bar": HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                height: 26px;
+                spacing: 10px;
+                Text { text: r.title; color: Theme.text; font-size: Theme.fs-small; width: 120px; overflow: elide; vertical-alignment: center; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        x: 0;
+                        height: 12px;
+                        width: parent.width * clamp(r.value.to-float() / 100, 0, 1);
+                        border-radius: 6px;
+                        background: r.checked ? Theme.accent : Theme.accent.with-alpha(0.45);
+                    }
+                }
+                Text { text: r.detail; color: Theme.text2; font-size: Theme.fs-small; width: 56px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+            if r.kind == "primary": HorizontalLayout {
+                padding: 14px;
+                padding-left: 18px;
+                padding-right: 18px;
+                PrimaryButton { text: r.title; danger: r.danger; clicked => { root.clicked(r.id); } }
+            }
+            if r.kind == "gap": Rectangle { height: 12px; }
+        }
+    }
+}
