@@ -762,9 +762,29 @@ impl App {
                     }
                     Step::Connecting => rows.push(text("", "Đang kết nối tới Telegram…")),
                     Step::Phone => {
+                        // On a computer the QR code is the easy way (scan it with the phone); on a
+                        // phone it needs another device, so the phone number comes first there.
+                        if !cfg!(target_os = "android") {
+                            rows.push(primary("tg-qr", "Đăng nhập bằng mã QR"));
+                            rows.push(header("Hoặc dùng số điện thoại"));
+                        }
                         rows.push(ExtRow { value: self.form("phone").into(), ..row("phone", "input", "Số điện thoại Telegram", "+84912345678") });
                         rows.push(primary("tg-phone", "Gửi mã xác nhận"));
+                        if cfg!(target_os = "android") {
+                            rows.push(button("tg-qr", "Đăng nhập bằng mã QR", "Quét bằng Telegram trên máy khác"));
+                        }
                         rows.push(button("tg-reset", "Đổi API ID / hash", ""));
+                    }
+                    Step::Qr => {
+                        rows.push(text(
+                            "",
+                            "Trên điện thoại đã đăng nhập Telegram: Cài đặt → Thiết bị → Liên kết thiết bị máy tính (Link Desktop Device), rồi quét mã này. Mã tự đổi mỗi 30 giây.",
+                        ));
+                        match self.tg.qr.clone() {
+                            Some(img) => rows.push(ExtRow { icon: img, ..row("tg-qr-img", "image", "", "") }),
+                            None => rows.push(text("", "Đang tạo mã…")),
+                        }
+                        rows.push(button("tg-qr-cancel", "Dùng số điện thoại", ""));
                     }
                     Step::Code => {
                         rows.push(text("", "Telegram đã gửi mã vào ứng dụng Telegram trên máy khác của bạn (hoặc SMS)."));
@@ -781,6 +801,18 @@ impl App {
                     Step::Ready => {
                         rows.push(toggle("f:telegram_in_all", "Hiện chat Telegram trong \"Tất cả\"", "Tắt: chỉ ở thư mục Telegram", self.feature_on("telegram_in_all")));
                         rows.push(button("tg-reload", "Tải lại danh sách chat", format!("{} chat", self.tg.threads.len())));
+                        // Telegram's own notifications (apart from Zalo's).
+                        let n = self.settings.tg.clone();
+                        rows.push(header("Thông báo Telegram"));
+                        rows.push(toggle("tgn:notify", "Báo tin nhắn Telegram", "Riêng máy này, tách khỏi thông báo Zalo", n.notify));
+                        if n.notify {
+                            rows.push(toggle("tgn:preview", "Hiện nội dung tin", "Tắt: chỉ báo \"Tin nhắn mới\"", n.preview));
+                            rows.push(toggle("tgn:sound", "Âm thanh", "", n.sound));
+                            rows.push(text("Tin trong nhóm", ["Mọi tin nhắn", "Chỉ khi nhắc tên / trả lời tôi", "Không báo"][n.groups.min(2) as usize]));
+                            rows.push(ExtRow { action: "Không báo".into(), ..row("tgn-groups", "chips", "Mọi tin", "Khi nhắc tên tôi") });
+                            rows.push(toggle("tgn:channels", "Báo bài mới của kênh", "Kênh Telegram (broadcast) bạn theo dõi", n.channels));
+                            rows.push(text("", "Chat, nhóm hoặc chủ đề đã tắt tiếng trong Telegram không báo. \"Tạm tắt thông báo\" và \"Thông báo\" chung trong Cài đặt cũng áp dụng cho Telegram."));
+                        }
                         rows.push(ExtRow { danger: true, ..button("tg-logout", "Đăng xuất Telegram khỏi máy này", "") });
                     }
                 }
@@ -814,6 +846,19 @@ impl App {
     // -- actions ------------------------------------------------------------------------------
 
     fn ext_toggle(&mut self, id: &str, v: bool) {
+        if let Some(key) = id.strip_prefix("tgn:") {
+            let n = &mut self.settings.tg;
+            match key {
+                "notify" => n.notify = v,
+                "preview" => n.preview = v,
+                "sound" => n.sound = v,
+                "channels" => n.channels = v,
+                _ => return,
+            }
+            util::save_settings(&self.settings);
+            self.render_page();
+            return;
+        }
         if let Some(key) = id.strip_prefix("f:") {
             let local = FEATURES.iter().any(|f| f.0 == key && f.4) || key == "telegram_in_all";
             if local {
@@ -885,6 +930,11 @@ impl App {
             ("p:telegram", _) => self.open_ext(Page::Telegram),
             ("p:pcimport", _) => self.open_ext(Page::PcImport),
             ("pc-run", _) => self.pc_import(),
+            ("tgn-groups", Some(i)) => {
+                self.settings.tg.groups = i.parse().unwrap_or(1).min(2);
+                util::save_settings(&self.settings);
+                self.render_page();
+            }
             ("tg-reset", _) => {
                 self.tg.step = crate::tg::Step::Config;
                 self.render_page();

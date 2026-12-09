@@ -153,6 +153,17 @@ pub fn load_settings() -> crate::Settings {
             .unwrap_or_default(),
         lock_pin: get("lock_pin").unwrap_or_default(),
         lock_after_min: get("lock_after").and_then(|v| v.parse().ok()).unwrap_or(5),
+        tg: {
+            let d = crate::TgNotify::default();
+            let b = |k: &str, def: bool| get(k).map_or(def, |v| v == "1");
+            crate::TgNotify {
+                notify: b("tg_notify", d.notify),
+                preview: b("tg_preview", d.preview),
+                sound: b("tg_sound", d.sound),
+                groups: get("tg_groups").and_then(|v| v.parse().ok()).filter(|g| *g <= 2).unwrap_or(d.groups),
+                channels: b("tg_channels", d.channels),
+            }
+        },
     }
 }
 
@@ -177,6 +188,14 @@ pub fn save_settings(s: &crate::Settings) {
     out.push_str(&format!("local_features={}\n", local.join(",")));
     out.push_str(&format!("lock_pin={}\n", s.lock_pin));
     out.push_str(&format!("lock_after={}\n", s.lock_after_min));
+    out.push_str(&format!(
+        "tg_notify={}\ntg_preview={}\ntg_sound={}\ntg_groups={}\ntg_channels={}\n",
+        u8::from(s.tg.notify),
+        u8::from(s.tg.preview),
+        u8::from(s.tg.sound),
+        s.tg.groups,
+        u8::from(s.tg.channels)
+    ));
     let path = settings_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -513,8 +532,74 @@ pub fn short_time(ts_ms: i64) -> String {
     }
 }
 
+// -- @mentions ----------------------------------------------------------------------------------
+
+/// Link target of a mention in a message's styled text (chat.rs opens the 1-1 chat).
+pub const MENTION_LINK: &str = "zl-user:";
+
+/// Markdown for a text with @mentions (UTF-16 positions, as Zalo sends them): each mention
+/// becomes its name in bold, linked to `zl-user:<uid>` (drawn in the accent colour), without the
+/// "@"; everything else is escaped so it shows as typed. None when there is nothing to style.
+pub fn mention_markdown(text: &str, mentions: &[zl_client_core::zl_proto::Mention]) -> Option<String> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut spans: Vec<(usize, usize, &str)> = mentions
+        .iter()
+        .map(|m| (m.pos as usize, (m.pos + m.len) as usize, m.user.as_str()))
+        .filter(|(a, b, _)| a < b && *b <= units.len())
+        .collect();
+    spans.sort_by_key(|s| s.0);
+    spans.dedup_by(|b, a| b.0 < a.1); // drop overlaps
+    if spans.is_empty() {
+        return None;
+    }
+    let plain = |u: &[u16]| String::from_utf16_lossy(u);
+    let mut out = String::new();
+    let mut at = 0;
+    for (a, b, user) in spans {
+        out.push_str(&md_escape(&plain(&units[at..a])));
+        let name = plain(&units[a..b]);
+        let name = name.strip_prefix('@').unwrap_or(&name).trim();
+        let target = if user == "-1" { "all" } else { user };
+        out.push_str(&format!("[**{}**]({MENTION_LINK}{})", md_escape(name), target.replace([' ', '(', ')', '<', '>'], "")));
+        at = b;
+    }
+    out.push_str(&md_escape(&plain(&units[at..])));
+    Some(out)
+}
+
+/// Escape text for Slint's markdown so it is shown literally; line breaks stay line breaks.
+fn md_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\\n"),
+            '\r' => {}
+            c if c.is_ascii_punctuation() => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mentions_become_bold_links_without_at() {
+        use zl_client_core::zl_proto::Mention;
+        let text = "Chào @Lan và @Bảo Phạm (1*2)";
+        let m = |pos: usize, len: usize, user: &str| Mention { user: user.into(), pos: pos as u32, len: len as u32 };
+        let md = super::mention_markdown(text, &[m(5, 4, "111"), m(13, 9, "222")]).unwrap();
+        assert_eq!(md, "Chào [**Lan**](zl-user:111) và [**Bảo Phạm**](zl-user:222) \\(1\\*2\\)");
+        assert!(super::mention_markdown("không ai", &[]).is_none());
+        // out of range / overlapping spans are ignored
+        assert!(super::mention_markdown("@A", &[m(0, 9, "1")]).is_none());
+        let styled = slint::StyledText::from_markdown(&md);
+        assert!(styled.is_ok());
+    }
+
     use super::*;
 
     #[test]

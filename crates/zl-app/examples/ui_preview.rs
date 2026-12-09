@@ -7,7 +7,7 @@ use std::rc::Rc;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, VecModel};
-use zl_app::{AppWindow, ExtRow, ChannelItem, StagedItem, PollOptionItem, ContactItem, MsgItem, ReactionChip, SearchItem, Theme, ThreadItem};
+use zl_app::{AppWindow, ExtRow, TgSection, ChannelItem, StagedItem, PollOptionItem, ContactItem, MsgItem, ReactionChip, SearchItem, Theme, ThreadItem};
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -106,7 +106,9 @@ fn main() -> anyhow::Result<()> {
     ui.set_account_name(s("Bảo Phạm"));
     ui.set_account_initials(s("BP"));
 
-    let mut m1 = msg("a", false, "Hùng", "Mọi người ơi, mai lớp mình học phòng nào vậy?", "08:01", true, false);
+    let mut m1 = msg("a", false, "Hùng", "@Lan @Minh Anh mai lớp mình học phòng nào vậy?", "08:01", true, false);
+    m1.has_styled = true;
+    m1.styled = slint::StyledText::from_markdown("[**Lan**](zl-user:1) [**Minh Anh**](zl-user:2) mai lớp mình học phòng nào vậy?").unwrap();
     m1.reactions = ModelRc::new(VecModel::from(vec![ReactionChip { emoji: s("👍"), count: 3, mine: true }, ReactionChip { emoji: s("😆"), count: 1, mine: false }]));
     let mut m4 = msg("d", true, "", "Mình gửi slide buổi 5 nhé, ai cần thì tải về", "08:05", true, true);
     m4.has_reply = true;
@@ -323,6 +325,72 @@ fn main() -> anyhow::Result<()> {
     ui.set_channels(ModelRc::new(VecModel::from(Vec::<ChannelItem>::new())));
     ui.set_threads(ModelRc::new(VecModel::from(Vec::<ThreadItem>::new())));
     render(&window, 400, 820, &format!("{out}/phone-channels-empty.png"));
+
+    // -- Telegram folder (spaces.slint): rail + forum topics
+    ui.global::<Theme>().set_mobile(false);
+    ui.set_show_chat(true);
+    ui.set_tg_tab(true);
+    ui.set_tg_spaces(ModelRc::new(VecModel::from(vec![
+        ChannelItem { id: s("home"), name: s("Tin nhắn"), subtitle: s("12 chat riêng"), initials: s("✈"), color: c(0x2aabee), unread: 3 },
+        chan("tg:-1001", "Rust Việt Nam", "Nhóm · 6 chủ đề", 5, 0xe65100),
+        chan("tg:-1002", "Tin công nghệ", "Kênh", 0, 0x6d4c41),
+        chan("tg:-1003", "Gia đình", "Nhóm", 1, 0x43a047),
+    ])));
+    ui.set_tg_space(s("tg:-1001"));
+    ui.set_tg_space_name(s("Rust Việt Nam"));
+    ui.set_tg_space_sub(s("6 chủ đề"));
+    let topic = |id: &str, name: &str, prev: &str, unread: i32| ThreadItem { name: s(name), ..thread(id, name, prev, "09:12", unread, true, false, false, 0xe65100) };
+    ui.set_tg_sections(ModelRc::new(VecModel::from(vec![
+        TgSection { key: s("topics-pinned"), title: s("CHỦ ĐỀ ĐÃ GHIM"), open: true, items: ModelRc::new(VecModel::from(vec![topic("tg:-1001/1", "# General", "Chào mừng bạn mới", 0)])) },
+        TgSection {
+            key: s("topics"),
+            title: s("CHỦ ĐỀ"),
+            open: true,
+            items: ModelRc::new(VecModel::from(vec![
+                topic("tg:-1001/12", "# Hỏi đáp", "Lifetime này sao lỗi vậy?", 4),
+                topic("tg:-1001/40", "# Việc làm", "Tuyển Rust dev HN", 1),
+                topic("tg:-1001/77", "# Embedded", "ESP32 + embassy", 0),
+                topic("tg:-1001/90", "# Off-topic 🔒", "", 0),
+            ])),
+        },
+        TgSection { key: s("whole"), title: s("CẢ NHÓM"), open: false, items: ModelRc::new(VecModel::from(vec![topic("tg:-1001", "Mọi tin nhắn", "", 5)])) },
+    ])));
+    ui.set_selected_thread(s("tg:-1001/12"));
+    ui.set_folder(6);
+    render(&window, 1200, 780, &format!("{out}/desktop-telegram.png"));
+    ui.global::<Theme>().set_mobile(true);
+    ui.set_show_chat(false);
+    ui.set_tg_space_open(false);
+    render(&window, 400, 820, &format!("{out}/phone-telegram-list.png"));
+    ui.set_tg_space_open(true);
+    render(&window, 400, 820, &format!("{out}/phone-telegram.png"));
+    // QR login page
+    let erq = |id: &str, kind: &str, title: &str, detail: &str, _c: bool| ExtRow { id: s(id), kind: s(kind), title: s(title), detail: s(detail), ..Default::default() };
+    let code = qrcode::QrCode::new(b"tg://login?token=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA").unwrap();
+    let w = code.width();
+    let colors = code.to_colors();
+    let size = (w + 8) as u32;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(size, size);
+    for (i, p) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % size as usize, i / size as usize);
+        let dark = x >= 4 && y >= 4 && x < w + 4 && y < w + 4 && colors[(y - 4) * w + (x - 4)] == qrcode::Color::Dark;
+        let v = if dark { 0 } else { 255 };
+        *p = slint::Rgba8Pixel { r: v, g: v, b: v, a: 255 };
+    }
+    ui.set_ext_title(s("Telegram"));
+    ui.set_ext_subtitle(s("Riêng máy này · không qua server"));
+    ui.set_ext_rows(ModelRc::new(VecModel::from(vec![
+        ExtRow { value: s("Chờ quét mã QR"), ..erq("", "text", "Trạng thái", "", false) },
+        ExtRow { value: s("Trên điện thoại đã đăng nhập Telegram: Cài đặt → Thiết bị → Liên kết thiết bị máy tính, rồi quét mã này."), ..erq("", "text", "", "", false) },
+        ExtRow { icon: Image::from_rgba8(buf), ..erq("qr", "image", "", "", false) },
+        erq("tg-qr-cancel", "button", "Dùng số điện thoại", "", false),
+    ])));
+    ui.global::<Theme>().set_mobile(false);
+    ui.set_show_chat(true);
+    ui.set_panel(s("ext"));
+    render(&window, 1200, 780, &format!("{out}/desktop-tg-qr.png"));
+    ui.set_panel(s(""));
+    ui.set_tg_tab(false);
     ui.set_folder(0);
 
     // -- poll page

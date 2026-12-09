@@ -71,6 +71,9 @@ export struct MsgItem {
     recalled-shown: bool,
     // group poll event (kind "poll" = created, "system" with this set = a vote/change notice)
     poll-id: string,
+    // text with @mentions: the names bold, in the accent colour, tappable (links "zl-user:<uid>")
+    has-styled: bool,
+    styled: styled-text,
 }
 
 // One choice of a poll (poll page).
@@ -328,6 +331,8 @@ export component Bubble inherits Rectangle {
     callback open-poll();
     // context menu position (window coordinates), set right before `menu`
     callback menu-at(length, length);
+    // a link of the styled text was tapped (an @mention: "zl-user:<uid>")
+    callback open-mention(string);
 
     property <bool> media: m.kind == "media";
     property <bool> sticker: m.kind == "sticker";
@@ -644,7 +649,17 @@ export component Bubble inherits Rectangle {
                             spacing: m.kind == "recalled" ? 6px : 0;
                             padding-left: root.media && m.has-image ? 6px : 0;
                             padding-right: root.media && m.has-image ? 6px : m.kind == "recalled" ? 4px : 0;
-                            Text {
+                            if m.has-styled: StyledText {
+                                text: m.styled;
+                                default-color: Theme.bubble-text;
+                                default-font-size: Theme.fs + 1px;
+                                link-color: Theme.accent;
+                                selectable: !Theme.mobile;
+                                selection-background-color: Theme.accent.with-alpha(0.35);
+                                max-width: root.bubble-max - root.avatar-col - 24px;
+                                link-clicked(l) => { root.open-mention(l); }
+                            }
+                            if !m.has-styled: Text {
                                 text: m.text;
                                 wrap: word-wrap;
                                 // Desktop: the selectable copy below draws the text (femtovg draws neither
@@ -838,6 +853,8 @@ export component ChannelIcon inherits Rectangle {
     in property <ChannelItem> item;
     in property <bool> active;
     callback clicked();
+    // long press / right click (Telegram folder: pin)
+    callback menu();
     width: 64px;
     height: 56px;
     // left pill: tall when active, short when it has unread
@@ -875,7 +892,7 @@ export component ChannelIcon inherits Rectangle {
         border-width: 2px;
         border-color: Theme.chat-bg;
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := LongPress { tap => { root.clicked(); } long-press => { root.menu(); } }
 }
 
 /// Section title in a channel ("CÁ NHÂN — 3"), tap to fold; "+" adds conversations.
@@ -978,9 +995,10 @@ export component CompactThreadRow inherits Rectangle {
 export component ChannelRow inherits Rectangle {
     in property <ChannelItem> item;
     callback clicked();
+    callback menu();
     height: Theme.row-h;
     background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := LongPress { tap => { root.clicked(); } long-press => { root.menu(); } }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 14px;

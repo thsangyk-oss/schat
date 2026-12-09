@@ -30,6 +30,7 @@ serde = { workspace = true }
 # Telegram tab (src/tg.rs): MTProto straight from the app, no server.
 grammers-client = "0.12"
 grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+qrcode = { version = "0.14.1", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 # Call audio (microphone/speaker): WASAPI, ALSA, AAudio.
 cpal = "0.16"

@@ -16,6 +16,7 @@
 //   bar     – a horizontal bar (`checked` = accent), `value` = 0..100, `title` left, `detail` right
 //   primary – a big button (`title`) → clicked(id)
 //   gap     – some space
+//   image   – a picture (`icon`, e.g. a QR code) centred on a white card
 
 import { Theme, Icon, MenuRow, ToggleRow, SectionHeader, Divider, PrimaryButton } from "theme.slint";
 
@@ -196,6 +197,17 @@ export component ExtList inherits Flickable {
                 PrimaryButton { text: r.title; danger: r.danger; clicked => { root.clicked(r.id); } }
             }
             if r.kind == "gap": Rectangle { height: 12px; }
+            if r.kind == "image": HorizontalLayout {
+                padding: 12px;
+                alignment: center;
+                Rectangle {
+                    width: 248px;
+                    height: 248px;
+                    border-radius: 14px;
+                    background: white;
+                    Image { source: r.icon; width: 224px; height: 224px; image-rendering: pixelated; }
+                }
+            }
         }
     }
 }

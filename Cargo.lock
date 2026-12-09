@@ -9958,6 +9958,7 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "notify-rust",
+ "qrcode",
  "rfd",
  "serde",
  "serde_json",

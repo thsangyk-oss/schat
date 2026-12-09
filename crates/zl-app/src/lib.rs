@@ -15,6 +15,7 @@ mod channels;
 mod chat;
 mod features;
 mod tg;
+mod tg_spaces;
 mod voice;
 #[cfg(not(target_os = "android"))]
 mod clip;
@@ -150,6 +151,27 @@ pub(crate) struct Settings {
     /// it locks again.
     pub lock_pin: String,
     pub lock_after_min: u32,
+    /// Telegram tab notifications (tg.rs), apart from Zalo's.
+    pub tg: TgNotify,
+}
+
+/// Notifications of the Telegram tab. Telegram's own mute and the global switch, pause and
+/// "when focused" still apply.
+#[derive(Clone)]
+pub(crate) struct TgNotify {
+    pub notify: bool,
+    pub preview: bool,
+    pub sound: bool,
+    /// Groups: 0 every message, 1 only when I am mentioned, 2 never.
+    pub groups: u8,
+    /// Broadcast channels.
+    pub channels: bool,
+}
+
+impl Default for TgNotify {
+    fn default() -> Self {
+        Self { notify: true, preview: true, sound: true, groups: 1, channels: false }
+    }
 }
 
 impl Default for Settings {
@@ -168,6 +190,7 @@ impl Default for Settings {
             local_features: HashMap::new(),
             lock_pin: String::new(),
             lock_after_min: 5,
+            tg: TgNotify::default(),
         }
     }
 }
@@ -641,6 +664,7 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_thread_menu(|id| with_app(|a| a.show_thread_menu(id.to_string())));
     ui.on_set_folder(|_| with_app(|a| a.rebuild_threads()));
     ui.on_set_channel(|_| with_app(|a| a.rebuild_threads()));
+    ui.on_set_tg_space(|id| with_app(|a| a.tg_pick_space(id.to_string())));
     ui.on_filter_changed(|_| with_app(|a| a.rebuild_threads()));
     ui.on_back(|| {
         let mut handled = false;
@@ -1003,33 +1027,10 @@ impl App {
             .filter(|t| filter.is_empty() || util::fold(&t.name).contains(&filter))
             .cloned()
             .collect();
-        let items: Vec<ThreadItem> = visible
-            .iter()
-            .map(|t| {
-                let avatar = t.avatar_media.as_deref().and_then(|u| self.img(u, 112));
-                let (prefix, preview) = match t.last_msg_preview.strip_prefix("Bạn: ") {
-                    Some(rest) => ("Bạn: ".to_string(), rest.to_string()),
-                    None => (String::new(), t.last_msg_preview.clone()),
-                };
-                ThreadItem {
-                    id: t.id.clone().into(),
-                    name: t.name.clone().into(),
-                    preview: preview.replace('\n', " ").into(),
-                    prefix: prefix.into(),
-                    time: util::short_time(t.last_msg_ts_ms).into(),
-                    unread: t.unread as i32,
-                    is_group: t.is_group,
-                    initials: util::initials(&t.name).into(),
-                    color: util::tint(&t.id),
-                    has_avatar: avatar.is_some(),
-                    avatar: avatar.unwrap_or_default(),
-                    pinned: t.pinned,
-                    muted: t.muted,
-                    archived: self.archived.contains(&t.id),
-                    typing: self.typing_text(&t.id).unwrap_or_default().into(),
-                }
-            })
-            .collect();
+        let items: Vec<ThreadItem> = visible.iter().map(|t| self.thread_item(t)).collect();
+        if folder == 6 {
+            self.tg_rebuild_spaces();
+        }
         if folder == channels::FOLDER_CHANNELS {
             let pins = self.shown_channel().map(|c| c.pinned.clone()).unwrap_or_default();
             let (pinned, rest): (Vec<ThreadItem>, Vec<ThreadItem>) = items.iter().cloned().partition(|t| pins.iter().any(|p| p == t.id.as_str()));
@@ -1042,6 +1043,32 @@ impl App {
         sync_model(&self.thread_model, items);
         #[cfg(windows)]
         self.refresh_bubbles();
+    }
+
+    /// One row of a conversation list.
+    pub(crate) fn thread_item(&mut self, t: &ThreadSummary) -> ThreadItem {
+        let avatar = t.avatar_media.as_deref().and_then(|u| self.img(u, 112));
+        let (prefix, preview) = match t.last_msg_preview.strip_prefix("Bạn: ") {
+            Some(rest) => ("Bạn: ".to_string(), rest.to_string()),
+            None => (String::new(), t.last_msg_preview.clone()),
+        };
+        ThreadItem {
+            id: t.id.clone().into(),
+            name: t.name.clone().into(),
+            preview: preview.replace('\n', " ").into(),
+            prefix: prefix.into(),
+            time: util::short_time(t.last_msg_ts_ms).into(),
+            unread: t.unread as i32,
+            is_group: t.is_group,
+            initials: util::initials(&t.name).into(),
+            color: util::tint(&t.id),
+            has_avatar: avatar.is_some(),
+            avatar: avatar.unwrap_or_default(),
+            pinned: t.pinned,
+            muted: t.muted,
+            archived: self.archived.contains(&t.id),
+            typing: self.typing_text(&t.id).unwrap_or_default().into(),
+        }
     }
 
     pub(crate) fn refresh_threads(&self) {
@@ -1084,6 +1111,9 @@ impl App {
 
     pub(crate) fn thread(&self, id: &str) -> Option<&ThreadSummary> {
         if tg::is_tg(id) {
+            if tg::topic_of(id).is_some() {
+                return self.tg.topics.get(tg::base_of(id))?.iter().find(|t| t.id == id);
+            }
             return self.tg.threads.iter().find(|t| t.id == id);
         }
         self.threads.iter().find(|t| t.id == id)

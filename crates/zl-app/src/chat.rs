@@ -40,6 +40,7 @@ pub fn wire(ui: &AppWindow) {
     ui.on_react(|id, emoji| with_app(|a| a.react(id.to_string(), emoji.to_string())));
     ui.on_jump_to(|id| with_app(|a| a.jump_to_quote(id.to_string())));
     ui.on_open_sender(|id| with_app(|a| a.open_sender(&id)));
+    ui.on_open_mention(|link| with_app(|a| a.open_mention(&link)));
     ui.on_reveal_recalled(|id| with_app(|a| a.reveal_recalled(id.to_string())));
     ui.on_open_poll(|id| with_app(|a| a.open_poll(&id)));
     ui.on_poll_new_option(|i, t| with_app(|a| a.poll_new_option(i.max(0) as usize, t.to_string())));
@@ -101,7 +102,9 @@ impl App {
             self.ui.set_can_send(true);
             self.msg_model.set_vec(Vec::new());
             self.load_history(id.clone(), None);
-            if !crate::tg::is_tg(&id) {
+            if crate::tg::is_tg(&id) {
+                self.tg_load_pinned();
+            } else {
                 self.load_pinned();
                 if t.is_group {
                     self.load_group(id.clone());
@@ -168,6 +171,21 @@ impl App {
     }
 
     /// Group message: tapping the sender's avatar or name opens a 1-1 chat with them.
+    /// An @mention was tapped: open the 1-1 chat with that member.
+    fn open_mention(&mut self, link: &str) {
+        let Some(uid) = link.strip_prefix(util::MENTION_LINK) else { return };
+        if uid.is_empty() || uid == "-1" || uid == self.account_uin {
+            return;
+        }
+        let name = self
+            .group
+            .as_ref()
+            .and_then(|g| g.members.iter().find(|mm| mm.uid == uid))
+            .map(|mm| mm.name.clone())
+            .unwrap_or_default();
+        self.open_direct(uid.to_string(), false, name);
+    }
+
     fn open_sender(&mut self, msg_id: &str) {
         let Some(m) = self.messages.iter().find(|m| m.id == msg_id).cloned() else { return };
         let uid = self.extras.get(&m.id).map(|x| x.sender_uid.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| m.sender.clone());
@@ -296,6 +314,9 @@ impl App {
 
     pub(crate) fn load_pinned(&self) {
         let Some(thread) = self.current.clone() else { return };
+        if crate::tg::is_tg(&thread) {
+            return self.tg_load_pinned();
+        }
         self.req(Command::ListPinned { thread: thread.clone() }, move |a, res| {
             if a.current.as_deref() != Some(thread.as_str()) {
                 return;
@@ -558,9 +579,17 @@ impl App {
             return item;
         }
         match &m.body {
-            MessageBody::Text { text, .. } => {
+            MessageBody::Text { text, mentions } => {
                 item.kind = "text".into();
                 item.text = text.clone().into();
+                // @mentions: the server's extras know them for received messages too.
+                let mentions = extra.as_ref().map(|x| &x.mentions).filter(|l| !l.is_empty()).unwrap_or(mentions);
+                if let Some(md) = util::mention_markdown(text, mentions) {
+                    if let Ok(styled) = slint::StyledText::from_markdown(&md) {
+                        item.has_styled = true;
+                        item.styled = styled;
+                    }
+                }
                 // Feature "linkpreview": a card under a text with a link.
                 if let Some((url, title, desc, _image)) = self.link_preview_for(text) {
                     item.kind = "link".into();

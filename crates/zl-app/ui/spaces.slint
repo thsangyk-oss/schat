@@ -1,0 +1,169 @@
+// Telegram folder, laid out like the "Kênh" folder (Discord-like): a rail of icons on the left
+// (private chats first, then every Telegram group and channel), and on the right the sections
+// of the chosen one: the forum topics of a forum group, the chat itself for a plain group or
+// channel, the 1-1 chats and bots for "Tin nhắn". Phones show the list of spaces first.
+// Filled by src/tg_spaces.rs.
+
+import { Theme, Icon, IconButton, PrimaryButton, Divider } from "theme.slint";
+import { ThreadItem, ChannelItem, ChannelIcon, ChannelRow, CompactThreadRow } from "rows.slint";
+
+export struct TgSection {
+    key: string,
+    title: string,
+    open: bool,
+    items: [ThreadItem],
+}
+
+component TgSectionHeader inherits Rectangle {
+    in property <string> text;
+    in property <bool> open: true;
+    callback toggled();
+    height: 34px;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 4px;
+        alignment: start;
+        Text {
+            text: root.text;
+            color: ta.has-hover ? Theme.text : Theme.text2;
+            font-size: 12px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon {
+            source: @image-url("icons/down.svg");
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            tint: Theme.text2;
+            transform-rotation: root.open ? 0deg : -90deg;
+        }
+    }
+}
+
+export component TgSpaces inherits VerticalLayout {
+    in property <[ChannelItem]> spaces;
+    in-out property <string> space;
+    in property <string> space-name;
+    in property <string> space-sub;
+    in property <[TgSection]> sections;
+    in property <bool> narrow;
+    in property <string> selected-thread;
+    in property <string> filter;
+    // phones: a space is open (rail + its chats) instead of the list of spaces
+    in-out property <bool> open;
+    callback pick(string);
+    callback select-thread(string);
+    callback thread-menu(string);
+    callback toggle-section(string);
+    callback settings();
+    vertical-stretch: 1;
+
+    if root.narrow && !root.open: VerticalLayout {
+        vertical-stretch: 1;
+        Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                alignment: start;
+                for c in root.spaces: ChannelRow {
+                    item: c;
+                    clicked => { root.space = c.id; root.open = true; root.pick(c.id); }
+                    menu => { root.thread-menu(c.id); }
+                }
+            }
+        }
+    }
+    if !root.narrow || root.open: SwipeGestureHandler {
+        vertical-stretch: 1;
+        enabled: root.narrow;
+        handle-swipe-right: true;
+        swiped => {
+            if (self.current-position.x - self.pressed-position.x > 60px) {
+                root.open = false;
+            }
+        }
+        HorizontalLayout {
+            x: parent.swiping ? max(0px, parent.current-position.x - parent.pressed-position.x) : 0px;
+            width: parent.width;
+            height: parent.height;
+            Rectangle {
+                width: 64px;
+                background: Theme.chat-bg;
+                Flickable {
+                    content-height: rail.preferred-height;
+                    rail := VerticalLayout {
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        alignment: start;
+                        for c[i] in root.spaces: VerticalLayout {
+                            ChannelIcon {
+                                item: c;
+                                active: root.space == c.id;
+                                clicked => { root.space = c.id; root.pick(c.id); }
+                                menu => { root.thread-menu(c.id); }
+                            }
+                            // a line under "Tin nhắn", like Discord's home button
+                            if i == 0: Rectangle { height: 10px; Rectangle { width: 32px; height: 2px; background: Theme.divider; } }
+                        }
+                    }
+                }
+            }
+            Rectangle { width: 1px; background: Theme.divider; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Rectangle {
+                    height: 48px;
+                    HorizontalLayout {
+                        padding-left: root.narrow ? 2px : 14px;
+                        padding-right: 4px;
+                        spacing: 4px;
+                        if root.narrow: IconButton { y: (parent.height - self.height) / 2; size: 40px; icon: @image-url("icons/back.svg"); clicked => { root.open = false; } }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text { text: root.space-name; color: Theme.text; font-size: Theme.fs + 2px; font-weight: 700; overflow: elide; }
+                            if root.space-sub != "": Text { text: root.space-sub; color: Theme.text2; font-size: Theme.fs-small; overflow: elide; }
+                        }
+                        IconButton { y: (parent.height - self.height) / 2; size: 36px; icon: @image-url("icons/settings.svg"); clicked => { root.settings(); } }
+                    }
+                }
+                Divider { }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: col.preferred-height;
+                    col := VerticalLayout {
+                        padding-top: 8px;
+                        padding-bottom: 12px;
+                        alignment: start;
+                        for s in root.sections: VerticalLayout {
+                            TgSectionHeader {
+                                text: s.title + " — " + s.items.length;
+                                open: s.open;
+                                toggled => { root.toggle-section(s.key); }
+                            }
+                            if s.open: VerticalLayout {
+                                for t in s.items: CompactThreadRow {
+                                    item: t;
+                                    selected: t.id == root.selected-thread && !root.narrow;
+                                    clicked => { root.select-thread(t.id); }
+                                    menu => { root.thread-menu(t.id); }
+                                }
+                            }
+                            Rectangle { height: 10px; }
+                        }
+                        if root.sections.length == 0: Text {
+                            text: root.filter != "" ? "Không có chat nào khớp" : "Đang tải…";
+                            color: Theme.text2;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

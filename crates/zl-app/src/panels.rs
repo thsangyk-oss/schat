@@ -56,7 +56,7 @@ impl App {
         let thread = self.current.clone().unwrap_or_default();
         // Telegram chats (tg.rs) only do what Telegram supports here.
         if crate::tg::is_tg(&thread)
-            && matches!(kind, "reply" | "forward" | "pin" | "unpin" | "recall" | "delete-me" | "edit" | "save-msg" | "doc-preview" | "save-media" | "voice" | "call" | "info-pinned")
+            && matches!(kind, "reply" | "forward" | "recall" | "delete-me" | "edit" | "save-msg" | "doc-preview" | "save-media" | "voice" | "call")
         {
             self.ui.set_sheet("".into());
             self.toast("Chưa hỗ trợ với Telegram".into());
@@ -86,6 +86,10 @@ impl App {
                 close_sheet(self);
                 self.forward_msg = Some(arg);
                 self.open_panel("forward".into());
+            }
+            "pin" | "unpin" if crate::tg::is_tg(&thread) => {
+                close_sheet(self);
+                self.tg_pin_message(&arg, kind == "pin");
             }
             "pin" | "unpin" => {
                 close_sheet(self);
@@ -120,6 +124,12 @@ impl App {
                 close_sheet(self);
                 self.preview_document(&arg);
             }
+            "tg-section" => self.tg_toggle_section(&arg),
+            "tg-settings" => {
+                self.ext.back.clear();
+                self.ext.page = None;
+                self.open_ext(crate::features::Page::Telegram);
+            }
             "thread-tools" => {
                 close_sheet(self);
                 let t = if arg.is_empty() { thread.clone() } else { arg };
@@ -135,6 +145,14 @@ impl App {
                 self.ui.set_draft("".into());
             }
             // conversation list menu / info panel
+            "thread-pin" if crate::tg::is_tg(&arg) => {
+                close_sheet(self);
+                self.tg_pin_chat(&arg);
+            }
+            "thread-unread" if crate::tg::is_tg(&arg) => {
+                close_sheet(self);
+                self.tg_mark_chat_read(&arg);
+            }
             "thread-pin" => {
                 close_sheet(self);
                 let pinned = self.thread(&arg).is_some_and(|t| t.pinned);
@@ -324,10 +342,20 @@ impl App {
     }
 
     pub(crate) fn show_thread_menu(&mut self, id: String) {
-        if crate::tg::is_tg(&id) {
+        let Some(t) = self.thread(&id).cloned() else { return };
+        // Telegram chats, groups, channels and topics: pin / mark read only.
+        let tg = crate::tg::is_tg(&id);
+        self.ui.set_menu_thread_tg(tg);
+        if tg {
+            self.menu_thread = Some(id.clone());
+            self.ui.set_menu_in_channel(false);
+            self.ui.set_menu_thread_id(id.clone().into());
+            self.ui.set_menu_thread_name(t.name.into());
+            self.ui.set_menu_thread_pinned(t.pinned);
+            self.ui.set_menu_thread_unread(t.unread > 0 && crate::tg::topic_of(&id).is_none());
+            self.ui.set_sheet("thread".into());
             return;
         }
-        let Some(t) = self.thread(&id).cloned() else { return };
         self.menu_thread = Some(id.clone());
         self.ui.set_menu_thread_id(id.clone().into());
         self.ui.set_menu_thread_name(t.name.into());

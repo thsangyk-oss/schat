@@ -9,7 +9,8 @@ import { ThreadItem, ChannelItem, StagedItem, PollOptionItem, MsgItem, ReactionC
 export { SnipWindow } from "snip.slint";
 export { BubbleWindow, BubbleItem } from "bubble.slint";
 import { ExtRow, ExtList } from "ext.slint";
-export { ExtRow }
+import { TgSection, TgSpaces } from "spaces.slint";
+export { ExtRow, TgSection }
 export { Theme, ThreadItem, ChannelItem, StagedItem, PollOptionItem, MsgItem, ReactionChip, ContactItem, SearchItem, StickerItem, PackItem, GalleryItem }
 
 /// A row of the message context menu.
@@ -210,6 +211,15 @@ export component AppWindow inherits Window {
     // Telegram tab (tg.rs): folder 6, and the open chat is a Telegram one
     in property <bool> tg-tab;
     in property <bool> thread-tg;
+    // Telegram folder (spaces.slint): rail of private chats / groups / channels, sections of the
+    // chosen one (forum topics…)
+    in property <[ChannelItem]> tg-spaces;
+    in-out property <string> tg-space: "home";
+    in property <string> tg-space-name;
+    in property <string> tg-space-sub;
+    in property <[TgSection]> tg-sections;
+    in-out property <bool> tg-space-open;
+    callback set-tg-space(string);
     in-out property <int> folder: 0;
     in property <[ChannelItem]> channels;
     // the channel shown in the channels folder: its 1-1 chats above, its groups below
@@ -224,6 +234,8 @@ export component AppWindow inherits Window {
     in-out property <bool> channel-users-open: true;
     // thread menu opened from a channel: pin inside it
     in property <bool> menu-in-channel;
+    // thread menu of a Telegram chat / topic: only pin and mark read
+    in property <bool> menu-thread-tg;
     in property <bool> menu-channel-pinned;
     in property <bool> channel-edit-groups-first;
     // phones: a channel is open (rail + its chats) instead of the channel list
@@ -401,6 +413,8 @@ export component AppWindow inherits Window {
     callback react(string, string);
     callback jump-to(string);
     callback open-sender(string);
+    // an @mention in a message was tapped ("zl-user:<uid>")
+    callback open-mention(string);
     callback reveal-recalled(string);
     callback act(string, string);
     callback cancel-reply();
@@ -871,7 +885,23 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        if root.folder != 5 || root.channels.length == 0: Rectangle {
+                        if root.folder == 6 && root.tg-spaces.length > 0: TgSpaces {
+                            spaces: root.tg-spaces;
+                            space <=> root.tg-space;
+                            space-name: root.tg-space-name;
+                            space-sub: root.tg-space-sub;
+                            sections: root.tg-sections;
+                            narrow: root.narrow;
+                            selected-thread: root.selected-thread;
+                            filter: root.filter;
+                            open <=> root.tg-space-open;
+                            pick(id) => { root.set-tg-space(id); }
+                            select-thread(id) => { root.select-thread(id); }
+                            thread-menu(id) => { root.thread-menu(id); }
+                            toggle-section(k) => { root.act("tg-section", k); }
+                            settings => { root.act("tg-settings", ""); }
+                        }
+                        if (root.folder != 5 || root.channels.length == 0) && (root.folder != 6 || root.tg-spaces.length == 0): Rectangle {
                             vertical-stretch: 1;
                             ListView {
                                 for t in root.threads: ThreadRow {
@@ -889,6 +919,7 @@ export component AppWindow inherits Window {
                                 Text {
                                     text: root.filter != "" ? "Không có hội thoại nào khớp"
                                         : root.folder == 5 && root.channels.length == 0 ? "Chưa có kênh nào. Kênh gom các cuộc trò chuyện và nhóm bạn chọn vào một chỗ."
+                                        : root.folder == 6 ? "Chưa đăng nhập Telegram trên máy này"
                                         : root.folder == 4 ? "Chưa lưu trữ hội thoại nào" : root.folder == 1 ? "Đã đọc hết 🎉" : "Chưa có hội thoại";
                                     color: Theme.text2;
                                     horizontal-alignment: center;
@@ -898,6 +929,11 @@ export component AppWindow inherits Window {
                                     alignment: center;
                                     padding-top: 6px;
                                     PrimaryButton { text: "Tạo kênh"; clicked => { root.act("channel-new", ""); } }
+                                }
+                                if root.folder == 6 && root.filter == "": HorizontalLayout {
+                                    alignment: center;
+                                    padding-top: 6px;
+                                    PrimaryButton { text: "Đăng nhập Telegram"; clicked => { root.act("tg-settings", ""); } }
                                 }
                             }
                             // floating "new message" button (phones)
@@ -1038,6 +1074,7 @@ export component AppWindow inherits Window {
                                     react(e) => { root.react(m.id, e); }
                                     double-tap => { root.react(m.id, "❤️"); }
                                     open-sender => { root.open-sender(m.id); }
+                                    open-mention(l) => { root.open-mention(l); }
                                     reveal => { root.reveal-recalled(m.id); }
                                     open-poll => { root.open-poll(m.poll-id); }
                                     menu-at(x, y) => { root.menu-x = x; root.menu-y = y; }
@@ -2064,16 +2101,18 @@ export component AppWindow inherits Window {
             if root.sheet == "thread": Sheet {
                 narrow: root.narrow;
                 title: root.menu-thread-name;
-                content-h: (6 + (root.menu-in-channel ? 1 : 0) + (root.bubbles-available ? 1 : 0)) * (Theme.mobile ? 52px : 44px);
+                content-h: (root.menu-thread-tg ? (root.menu-thread-unread ? 2 : 1) : 6 + (root.menu-in-channel ? 1 : 0) + (root.bubbles-available ? 1 : 0)) * (Theme.mobile ? 52px : 44px);
                 close => { root.close-sheet(); }
-                if root.menu-in-channel: MenuRow { icon: @image-url("icons/hash.svg"); text: root.menu-channel-pinned ? "Bỏ ghim trong kênh" : "Ghim trong kênh"; clicked => { root.act("channel-pin", root.menu-thread-id); } }
-                MenuRow { icon: @image-url("icons/pin.svg"); text: root.menu-thread-pinned ? "Bỏ ghim" : "Ghim lên đầu"; clicked => { root.act("thread-pin", root.menu-thread-id); } }
-                MenuRow { icon: root.menu-thread-muted ? @image-url("icons/bell.svg") : @image-url("icons/bell-off.svg"); text: root.menu-thread-muted ? "Bật thông báo" : "Tắt thông báo"; clicked => { root.act("thread-mute", root.menu-thread-id); } }
-                MenuRow { icon: @image-url("icons/unread.svg"); text: root.menu-thread-unread ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"; clicked => { root.act("thread-unread", root.menu-thread-id); } }
-                if root.bubbles-available: MenuRow { icon: @image-url("icons/message.svg"); text: root.menu-thread-bubble ? "Tắt bong bóng chat" : "Mở bong bóng chat"; clicked => { root.act("thread-bubble", root.menu-thread-id); } }
-                MenuRow { icon: @image-url("icons/more.svg"); text: "Công cụ"; detail: "Hẹn giờ, AI, ghi chú…"; clicked => { root.act("thread-tools", root.menu-thread-id); } }
-                MenuRow { icon: @image-url("icons/archive.svg"); text: root.menu-thread-archived ? "Bỏ lưu trữ" : "Lưu trữ"; clicked => { root.act("thread-archive", root.menu-thread-id); } }
-                MenuRow { icon: @image-url("icons/trash.svg"); text: "Xóa hội thoại"; danger: true; clicked => { root.act("thread-delete", root.menu-thread-id); } }
+                if root.menu-thread-tg: MenuRow { icon: @image-url("icons/pin.svg"); text: root.menu-thread-pinned ? "Bỏ ghim" : "Ghim lên đầu"; clicked => { root.act("thread-pin", root.menu-thread-id); } }
+                if root.menu-thread-tg && root.menu-thread-unread: MenuRow { icon: @image-url("icons/unread.svg"); text: "Đánh dấu đã đọc"; clicked => { root.act("thread-unread", root.menu-thread-id); } }
+                if !root.menu-thread-tg && root.menu-in-channel: MenuRow { icon: @image-url("icons/hash.svg"); text: root.menu-channel-pinned ? "Bỏ ghim trong kênh" : "Ghim trong kênh"; clicked => { root.act("channel-pin", root.menu-thread-id); } }
+                if !root.menu-thread-tg: MenuRow { icon: @image-url("icons/pin.svg"); text: root.menu-thread-pinned ? "Bỏ ghim" : "Ghim lên đầu"; clicked => { root.act("thread-pin", root.menu-thread-id); } }
+                if !root.menu-thread-tg: MenuRow { icon: root.menu-thread-muted ? @image-url("icons/bell.svg") : @image-url("icons/bell-off.svg"); text: root.menu-thread-muted ? "Bật thông báo" : "Tắt thông báo"; clicked => { root.act("thread-mute", root.menu-thread-id); } }
+                if !root.menu-thread-tg: MenuRow { icon: @image-url("icons/unread.svg"); text: root.menu-thread-unread ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"; clicked => { root.act("thread-unread", root.menu-thread-id); } }
+                if !root.menu-thread-tg && root.bubbles-available: MenuRow { icon: @image-url("icons/message.svg"); text: root.menu-thread-bubble ? "Tắt bong bóng chat" : "Mở bong bóng chat"; clicked => { root.act("thread-bubble", root.menu-thread-id); } }
+                if !root.menu-thread-tg: MenuRow { icon: @image-url("icons/more.svg"); text: "Công cụ"; detail: "Hẹn giờ, AI, ghi chú…"; clicked => { root.act("thread-tools", root.menu-thread-id); } }
+                if !root.menu-thread-tg: MenuRow { icon: @image-url("icons/archive.svg"); text: root.menu-thread-archived ? "Bỏ lưu trữ" : "Lưu trữ"; clicked => { root.act("thread-archive", root.menu-thread-id); } }
+                if !root.menu-thread-tg: MenuRow { icon: @image-url("icons/trash.svg"); text: "Xóa hội thoại"; danger: true; clicked => { root.act("thread-delete", root.menu-thread-id); } }
             }
 
             if root.sheet == "snip": Sheet {
