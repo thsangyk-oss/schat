@@ -71,6 +71,7 @@ impl App {
             }
         }
         self.current = Some(id.clone());
+        self.notice_read(&id);
         self.ui.set_selected_thread(id.clone().into());
         self.ui.set_show_chat(true);
         self.ui.set_thread_is_group(t.is_group);

@@ -26,7 +26,7 @@ const MINI_H: f32 = 600.0;
 
 thread_local! {
     /// The next Slint window created is the bubble (see `select_backend`).
-    static NEXT_IS_BUBBLE: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static NEXT_IS_BUBBLE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Use the winit backend with a hook that makes the bubble window a non-activating window
@@ -72,7 +72,7 @@ struct Saved {
 /// The work area (screen minus taskbar) of the monitor nearest to a point, (left, top, right,
 /// bottom), and that monitor's scale factor. The window's own scale factor is not known until
 /// Windows has created it, so the layout goes by the monitor.
-fn monitor_at(x: i32, y: i32, primary: bool) -> ((i32, i32, i32, i32), f32) {
+pub(crate) fn monitor_at(x: i32, y: i32, primary: bool) -> ((i32, i32, i32, i32), f32) {
     // SAFETY: plain monitor queries with a zeroed, correctly sized MONITORINFO.
     unsafe {
         let mon = MonitorFromPoint(POINT { x, y }, if primary { MONITOR_DEFAULTTOPRIMARY } else { MONITOR_DEFAULTTONEAREST });

@@ -24,22 +24,45 @@ pub enum Action {
     Open(String),
     /// Typed into the reply box and pressed Gửi.
     Reply { thread: String, text: String },
+    /// "Đã đọc".
+    Read(String),
+    /// "Tắt 1 giờ".
+    Mute(String),
 }
 
-struct Toast {
-    tag: String,
-    title: String,
-    body: String,
-    reply: bool,
-    silent: bool,
+/// A message toast (notice.rs builds it).
+#[derive(Default)]
+pub struct Toast {
+    /// The thread ("" for a toast that only brings the window up).
+    pub tag: String,
+    pub title: String,
+    /// The latest messages, one per line.
+    pub lines: Vec<String>,
+    /// Small grey line at the bottom ("Zalo · 3 tin mới").
+    pub attribution: String,
+    /// Action Center header grouping the toasts: (id, title), e.g. ("zalo", "Zalo").
+    pub header: Option<(String, String)>,
+    /// Round picture on the left (a PNG file).
+    pub avatar: Option<std::path::PathBuf>,
+    pub reply: bool,
+    /// "Đã đọc" and "Tắt 1 giờ".
+    pub buttons: bool,
+    pub silent: bool,
+    /// `ms-winsoundevent:` name ("" = the default sound).
+    pub sound: String,
 }
 
-static QUEUE: OnceLock<Mutex<Sender<Toast>>> = OnceLock::new();
+enum Job {
+    Show(Toast),
+    Remove(String),
+}
+
+static QUEUE: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
 
 /// Register the app id and start the toast thread; `on_action` runs on that thread's callbacks.
 pub fn init(on_action: impl Fn(Action) + Send + Sync + 'static) {
     register_aumid();
-    let (tx, rx) = mpsc::channel::<Toast>();
+    let (tx, rx) = mpsc::channel::<Job>();
     if QUEUE.set(Mutex::new(tx)).is_err() {
         return;
     }
@@ -53,7 +76,17 @@ pub fn init(on_action: impl Fn(Action) + Send + Sync + 'static) {
                 return;
             }
         };
-        for t in rx {
+        for job in rx {
+            let t = match job {
+                Job::Show(t) => t,
+                Job::Remove(tag) => {
+                    // The chat was read: its toast leaves the Action Center.
+                    if let Ok(h) = ToastNotificationManager::History() {
+                        let _ = h.RemoveGroupedTagWithId(&HSTRING::from(tag_of(&tag)), &HSTRING::from("msg"), &HSTRING::from(AUMID));
+                    }
+                    continue;
+                }
+            };
             let f = on_action.clone();
             match build(&t, move |a| f(a)) {
                 Ok(toast) => {
@@ -70,14 +103,21 @@ pub fn init(on_action: impl Fn(Action) + Send + Sync + 'static) {
     });
 }
 
-/// A new message in `thread`; a newer one from the same thread replaces it.
-pub fn message(thread: &str, title: &str, body: &str, silent: bool) {
-    send(Toast { tag: thread.into(), title: title.into(), body: body.into(), reply: !thread.is_empty(), silent });
+/// Show a toast; a newer one of the same thread replaces it.
+pub fn show(t: Toast) {
+    send(Job::Show(t));
+}
+
+/// Take the toast of a thread away (it was read).
+pub fn remove(thread: &str) {
+    if !thread.is_empty() {
+        send(Job::Remove(thread.to_string()));
+    }
 }
 
 /// Anything else (calls): clicking only brings the window up.
 pub fn plain(title: &str, body: &str) {
-    send(Toast { tag: String::new(), title: title.into(), body: body.into(), reply: false, silent: false });
+    send(Job::Show(Toast { title: title.into(), lines: vec![body.into()], ..Default::default() }));
 }
 
 /// Why Windows will not show our toasts right now, if it will not: notifications off for
@@ -105,12 +145,17 @@ pub fn blocked() -> Option<String> {
     }
 }
 
-fn send(t: Toast) {
+fn send(j: Job) {
     if let Some(q) = QUEUE.get() {
         if let Ok(q) = q.lock() {
-            let _ = q.send(t);
+            let _ = q.send(j);
         }
     }
+}
+
+/// Tags are limited to 64 characters; thread ids are far shorter.
+fn tag_of(thread: &str) -> String {
+    thread.chars().take(64).collect()
 }
 
 fn esc(s: &str) -> String {
@@ -124,22 +169,43 @@ fn esc(s: &str) -> String {
 }
 
 fn xml(t: &Toast) -> String {
-    let actions = if t.reply && !t.tag.is_empty() {
-        format!(
-            r#"<actions><input id="reply" type="text" placeHolderContent="Trả lời…"/><action content="Gửi" arguments="reply:{}" hint-inputId="reply" activationType="foreground"/></actions>"#,
-            esc(&t.tag)
-        )
+    let tag = esc(&t.tag);
+    let mut actions = String::new();
+    if !t.tag.is_empty() {
+        if t.reply {
+            actions.push_str(&format!(
+                r#"<input id="reply" type="text" placeHolderContent="Trả lời…"/><action content="Gửi" arguments="reply:{tag}" hint-inputId="reply" activationType="foreground"/>"#
+            ));
+        }
+        if t.buttons {
+            actions.push_str(&format!(
+                r#"<action content="Đã đọc" arguments="read:{tag}" activationType="foreground"/><action content="Tắt 1 giờ" arguments="mute:{tag}" activationType="foreground"/>"#
+            ));
+        }
+    }
+    let actions = if actions.is_empty() { String::new() } else { format!("<actions>{actions}</actions>") };
+    let audio = if t.silent {
+        r#"<audio silent="true"/>"#.to_string()
+    } else if !t.sound.is_empty() {
+        format!(r#"<audio src="ms-winsoundevent:{}"/>"#, esc(&t.sound))
     } else {
         String::new()
     };
-    let audio = if t.silent { r#"<audio silent="true"/>"# } else { "" };
+    let avatar = t
+        .avatar
+        .as_ref()
+        .map(|p| format!(r#"<image placement="appLogoOverride" hint-crop="circle" src="{}"/>"#, esc(&p.display().to_string())))
+        .unwrap_or_default();
+    let attribution = if t.attribution.is_empty() { String::new() } else { format!(r#"<text placement="attribution">{}</text>"#, esc(&t.attribution)) };
+    let header = t
+        .header
+        .as_ref()
+        .map(|(id, title)| format!(r#"<header id="{}" title="{}" arguments="open:"/>"#, esc(id), esc(title)))
+        .unwrap_or_default();
     format!(
-        r#"<toast launch="open:{}"><visual><binding template="ToastGeneric"><text hint-maxLines="1">{}</text><text>{}</text></binding></visual>{}{}</toast>"#,
-        esc(&t.tag),
+        r#"<toast launch="open:{tag}">{header}<visual><binding template="ToastGeneric"><text hint-maxLines="1">{}</text><text>{}</text>{avatar}{attribution}</binding></visual>{actions}{audio}</toast>"#,
         esc(&t.title),
-        esc(&t.body),
-        actions,
-        audio
+        esc(&t.lines.join("\n")),
     )
 }
 
@@ -148,8 +214,7 @@ fn build(t: &Toast, on_action: impl Fn(Action) + Send + 'static) -> windows::cor
     doc.LoadXml(&HSTRING::from(xml(t)))?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
     if !t.tag.is_empty() {
-        // Tags are limited to 64 characters; thread ids are far shorter.
-        toast.SetTag(&HSTRING::from(t.tag.chars().take(64).collect::<String>()))?;
+        toast.SetTag(&HSTRING::from(tag_of(&t.tag)))?;
         toast.SetGroup(&HSTRING::from("msg"))?;
     }
     toast.Activated(&TypedEventHandler::new(move |_, args: windows::core::Ref<'_, windows::core::IInspectable>| {
@@ -168,6 +233,10 @@ fn build(t: &Toast, on_action: impl Fn(Action) + Send + 'static) -> windows::cor
             } else {
                 on_action(Action::Reply { thread: thread.to_string(), text });
             }
+        } else if let Some(thread) = arg.strip_prefix("read:") {
+            on_action(Action::Read(thread.to_string()));
+        } else if let Some(thread) = arg.strip_prefix("mute:") {
+            on_action(Action::Mute(thread.to_string()));
         } else {
             on_action(Action::Open(arg.strip_prefix("open:").unwrap_or_default().to_string()));
         }
@@ -215,11 +284,14 @@ mod tests {
 
     #[test]
     fn toast_xml_escapes_and_offers_reply() {
-        let t = Toast { tag: "123".into(), title: "A & B".into(), body: "<hi> \"x\"".into(), reply: true, silent: false };
+        let t = Toast { tag: "123".into(), title: "A & B".into(), lines: vec!["<hi> \"x\"".into(), "2".into()], reply: true, buttons: true, ..Default::default() };
         let x = xml(&t);
-        assert!(x.contains("A &amp; B") && x.contains("&lt;hi&gt; &quot;x&quot;"));
+        assert!(x.contains("A &amp; B") && x.contains("&lt;hi&gt; &quot;x&quot;\n2"));
         assert!(x.contains(r#"arguments="reply:123""#) && x.contains(r#"launch="open:123""#));
-        let p = Toast { tag: String::new(), title: "Gọi".into(), body: "đến".into(), reply: false, silent: true };
+        assert!(x.contains(r#"arguments="read:123""#) && x.contains(r#"arguments="mute:123""#));
+        let p = Toast { title: "Gọi".into(), lines: vec!["đến".into()], silent: true, ..Default::default() };
         assert!(!xml(&p).contains("<actions>") && xml(&p).contains("silent"));
+        let h = Toast { tag: "1".into(), header: Some(("zalo".into(), "Zalo".into())), sound: "Notification.IM".into(), ..Default::default() };
+        assert!(xml(&h).contains(r#"<header id="zalo" title="Zalo""#) && xml(&h).contains("ms-winsoundevent:Notification.IM"));
     }
 }

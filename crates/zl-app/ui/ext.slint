@@ -30,6 +30,8 @@ export struct ExtRow {
     danger: bool,
     action: string,
     icon: image,
+    // chips: the chosen one (-1: none)
+    sel: int,
 }
 
 component ExtField inherits Rectangle {
@@ -164,11 +166,11 @@ export component ExtList inherits Flickable {
                         width: c == "" ? 0 : ct.preferred-width + 24px;
                         height: 34px;
                         border-radius: 17px;
-                        background: cta.pressed ? Theme.pressed : Theme.surface2;
+                        background: cta.pressed ? Theme.pressed : i == r.sel ? Theme.accent-soft : Theme.surface2;
                         border-width: 1px;
-                        border-color: Theme.divider;
+                        border-color: i == r.sel ? Theme.accent : Theme.divider;
                         cta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(r.id + "#" + i); } }
-                        ct := Text { text: c; color: Theme.text; font-size: Theme.fs-small; }
+                        ct := Text { text: c; color: i == r.sel ? Theme.accent : Theme.text; font-size: Theme.fs-small; font-weight: i == r.sel ? 600 : 400; }
                     }
                 }
             }

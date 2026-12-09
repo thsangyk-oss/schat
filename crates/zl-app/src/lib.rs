@@ -30,6 +30,9 @@ mod settings;
 mod snip;
 #[cfg(windows)]
 mod bubbles;
+mod notice;
+#[cfg(windows)]
+mod popup;
 #[cfg(windows)]
 mod toast;
 #[cfg(windows)]
@@ -153,6 +156,34 @@ pub(crate) struct Settings {
     pub lock_after_min: u32,
     /// Telegram tab notifications (tg.rs), apart from Zalo's.
     pub tg: TgNotify,
+    /// How notifications look on the PC (notice.rs).
+    pub pc: PcNotify,
+}
+
+/// Desktop notification style (Settings → Kiểu thông báo trên máy tính).
+#[derive(Clone)]
+pub(crate) struct PcNotify {
+    /// 0 Windows toast, 1 Schat popup, 2 ticker across the top of the screen.
+    pub style: u8,
+    /// Popup corner: 0 bottom right, 1 top right, 2 bottom left, 3 top left.
+    pub corner: u8,
+    /// Seconds a popup stays (0: until closed).
+    pub secs: u32,
+    /// Ticker speed: 0 slow, 1 normal, 2 fast.
+    pub speed: u8,
+    /// Ticker band: false top of the screen, true bottom.
+    pub ticker_bottom: bool,
+    /// Several messages of one chat in one notification.
+    pub group: bool,
+    /// Sounds (notice::SOUNDS index) for Zalo and Telegram.
+    pub sound_zalo: u8,
+    pub sound_tg: u8,
+}
+
+impl Default for PcNotify {
+    fn default() -> Self {
+        Self { style: 0, corner: 0, secs: 8, speed: 1, ticker_bottom: false, group: true, sound_zalo: 1, sound_tg: 0 }
+    }
 }
 
 /// Notifications of the Telegram tab. Telegram's own mute and the global switch, pause and
@@ -191,6 +222,7 @@ impl Default for Settings {
             lock_pin: String::new(),
             lock_after_min: 5,
             tg: TgNotify::default(),
+            pc: PcNotify::default(),
         }
     }
 }
@@ -298,6 +330,8 @@ pub(crate) struct App {
     pub voice: Option<voice::Recording>,
     // Telegram tab (see tg.rs)
     pub tg: tg::TgUi,
+    /// Notification bookkeeping and the PC popup/ticker (notice.rs, popup.rs).
+    pub notes: notice::NoticeState,
     /// App lock: when the window went to the background.
     pub hidden_since: Option<Instant>,
 }
@@ -553,6 +587,7 @@ pub fn run() -> anyhow::Result<()> {
         ext: features::ExtUi::new(&ui),
         voice: None,
         tg: Default::default(),
+        notes: Default::default(),
         hidden_since: None,
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -588,8 +623,10 @@ pub fn run() -> anyhow::Result<()> {
     // Toasts that open the chat or reply inline.
     #[cfg(windows)]
     toast::init(|action| match action {
-        toast::Action::Open(thread) => on_ui(move |a| a.open_from_notification(&thread)),
-        toast::Action::Reply { thread, text } => on_ui(move |a| a.reply_from_notification(thread, text)),
+        toast::Action::Open(thread) => on_ui(move |a| a.notice_action(notice::NoticeAction::Open(thread))),
+        toast::Action::Reply { thread, text } => on_ui(move |a| a.notice_action(notice::NoticeAction::Reply(thread, text))),
+        toast::Action::Read(thread) => on_ui(move |a| a.notice_action(notice::NoticeAction::Read(thread))),
+        toast::Action::Mute(thread) => on_ui(move |a| a.notice_action(notice::NoticeAction::Mute(thread))),
     });
 
     // Expire "typing…" indicators.

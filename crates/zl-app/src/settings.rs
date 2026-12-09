@@ -8,6 +8,7 @@ use std::time::Duration;
 use slint::ComponentHandle;
 use zl_client_core::zl_proto::{Message, MessageBody};
 
+use crate::notice::{Notice, Source};
 use crate::{platform, util, with_app, App};
 
 /// How often to look whether the system blocks our notifications.
@@ -52,6 +53,7 @@ impl App {
         let paused = if s.snooze_until > now_ms() { format!("Đang tạm tắt đến {}", util::clock(s.snooze_until)) } else { String::new() };
         self.ui.set_notify_paused(paused.into());
         self.ui.set_bubbles_available(cfg!(windows));
+        self.ui.set_pc_notify_style(["Toast Windows", "Popup Schat", "Chữ chạy"][s.pc.style.min(2) as usize].into());
         self.ui.set_bubbles_on(s.bubbles);
         let n = s.bubble_threads.len();
         self.ui.set_bubbles_detail(
@@ -102,7 +104,7 @@ impl App {
             "test" => {
                 self.check_notify_block();
                 let block = self.ui.get_notify_block();
-                platform::notify("", "Schat", "Đây là thông báo thử. Nếu bạn thấy nó, thông báo đang hoạt động.", !self.settings.sound);
+                self.notice_test();
                 if !block.is_empty() {
                     self.toast(format!("Có thể bạn sẽ không thấy: {block}"));
                 }
@@ -180,9 +182,28 @@ impl App {
         if !s.when_focused && self.window_focused() {
             return;
         }
-        let title = if t.name.is_empty() { m.sender_name.clone() } else { t.name.clone() };
-        let body = if s.preview { util::notification_body(&title, m) } else { "Tin nhắn mới".to_string() };
-        platform::notify(&m.thread, &title, &body, !s.sound);
+        let chat = if t.name.is_empty() { m.sender_name.clone() } else { t.name.clone() };
+        let (sender, text) = if !s.preview {
+            (String::new(), "Tin nhắn mới".to_string())
+        } else if t.is_group && !m.sender_name.is_empty() && m.sender_name != chat {
+            (m.sender_name.clone(), util::preview_plain(m))
+        } else {
+            (String::new(), util::preview_plain(m))
+        };
+        let silent = !s.sound;
+        self.notice(Notice { thread: m.thread.clone(), source: Source::Zalo, chat, sender, text, silent });
+    }
+
+    /// "Gửi thông báo thử": one Zalo-looking and (with Telegram on) one Telegram-looking
+    /// notification, in the chosen style.
+    pub(crate) fn notice_test(&mut self) {
+        let silent = !self.settings.sound;
+        let text = "Đây là thông báo thử. Nếu bạn thấy nó, thông báo đang hoạt động.".to_string();
+        self.notice(Notice { thread: String::new(), source: Source::Zalo, chat: "Schat · Zalo".into(), sender: String::new(), text, silent });
+        if self.feature_on("telegram") {
+            let text = "Thông báo Telegram có màu và nhãn riêng.".to_string();
+            self.notice(Notice { thread: String::new(), source: Source::Telegram, chat: "Schat · Telegram".into(), sender: "Bot".into(), text, silent: true });
+        }
     }
 
     pub(crate) fn window_focused(&self) -> bool {

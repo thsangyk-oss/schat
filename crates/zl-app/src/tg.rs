@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use slint::Image;
 use zl_client_core::zl_proto::{MediaInfo, MediaKind, MediaState, Message, MessageBody, ThreadSummary};
 
-use crate::{on_ui, platform, util, App};
+use crate::{on_ui, util, App};
 
 pub const PREFIX: &str = "tg:";
 const PAGE: usize = 40;
@@ -379,6 +379,29 @@ impl App {
         });
     }
 
+    /// After connecting to the server: the API ID/hash is entered once and shared. A device
+    /// without it takes the server's copy; a device that has it fills an empty server.
+    pub(crate) fn tg_sync_config(&mut self) {
+        self.ext_call("telegram.get", serde_json::Value::Null, |a, res| {
+            let Ok(v) = res else { return };
+            let local = load_config();
+            let remote = serde_json::from_value::<TgConfig>(v).ok().filter(|c| c.api_id > 0 && !c.api_hash.is_empty());
+            match (local, remote) {
+                (None, Some(r)) => {
+                    let j = serde_json::to_vec(&r).unwrap_or_default();
+                    if write_private(&config_path(), &j).is_ok() && a.tg.client.is_none() {
+                        a.tg_start();
+                        a.tg_refresh_page();
+                    }
+                }
+                (Some(l), None) => {
+                    a.ext_call("telegram.set", serde_json::json!({ "api_id": l.api_id, "api_hash": l.api_hash }), |_, _| {});
+                }
+                _ => {}
+            }
+        });
+    }
+
     fn tg_pending_updates(&mut self, updates: tokio::sync::mpsc::Receiver<grammers_client::session::updates::UpdatesLike>) {
         TG_UPDATES.with(|u| *u.borrow_mut() = Some(updates));
     }
@@ -572,17 +595,19 @@ impl App {
             let chat = self.tg.threads.iter().find(|t| t.id == base).map(|t| t.name.clone()).or(name).unwrap_or_default();
             let target = in_topic.as_ref().map(|m| m.thread.clone()).unwrap_or_else(|| base.clone());
             let title = match self.thread(&target).filter(|_| target != base) {
-                Some(t) => format!("✈ {chat} › {}", t.name),
-                None => format!("✈ {chat}"),
+                Some(t) => format!("{chat} › {}", t.name),
+                None => chat,
             };
             let n = &self.settings.tg;
-            let body = if n.preview {
-                let who = if kind == Kind::User || kind == Kind::Bot || msg.sender_name.is_empty() { String::new() } else { format!("{}: ", msg.sender_name) };
-                format!("{who}{}", util::preview_plain(&msg))
+            let (sender, text) = if !n.preview {
+                (String::new(), "Tin nhắn mới".to_string())
+            } else if kind == Kind::User || kind == Kind::Bot || msg.sender_name.is_empty() {
+                (String::new(), util::preview_plain(&msg))
             } else {
-                "Tin nhắn mới".into()
+                (msg.sender_name.clone(), util::preview_plain(&msg))
             };
-            platform::notify(&target, &title, &body, !n.sound);
+            let silent = !n.sound;
+            self.notice(crate::notice::Notice { thread: target, source: crate::notice::Source::Telegram, chat: title, sender, text, silent });
         }
         self.rebuild_threads();
     }
@@ -718,11 +743,18 @@ impl App {
 
     pub(crate) fn tg_send(&mut self, text: String) {
         let Some(thread) = self.current.clone() else { return };
+        self.tg_send_to(thread, text, true);
+    }
+
+    /// Send text to a Telegram chat or topic; `from_composer`: put it back there on failure.
+    pub(crate) fn tg_send_to(&mut self, thread: String, text: String, from_composer: bool) {
         let (Some(c), Some(peer)) = (self.tg.client.clone(), self.tg.peers.get(base_of(&thread)).cloned()) else {
             self.toast("Chưa kết nối Telegram".into());
             return;
         };
-        self.ui.set_draft("".into());
+        if from_composer {
+            self.ui.set_draft("".into());
+        }
         let reply = topic_of(&thread).filter(|t| *t != 1);
         self.rt.spawn(async move {
             let res = c.send_message(peer, grammers_client::message::InputMessage::new().text(text.as_str()).reply_to(reply)).await;
@@ -732,7 +764,7 @@ impl App {
                     a.tg_incoming(msg, None, None, Incoming::default());
                 }
                 Err(e) => {
-                    if a.ui.get_draft().is_empty() {
+                    if from_composer && a.ui.get_draft().is_empty() {
                         a.ui.set_draft(text.into());
                     }
                     a.toast(format!("Telegram chưa gửi được: {e}"));
@@ -964,6 +996,12 @@ impl App {
                     self.toast(format!("Không lưu được: {e}"));
                     return;
                 }
+                // Share the pair with the other devices (server keeps it).
+                self.ext_call("telegram.set", serde_json::json!({ "api_id": api_id, "api_hash": get("api_hash") }), |a, res| {
+                    if let Err(e) = res {
+                        a.toast(format!("Chưa lưu được API lên server: {e}"));
+                    }
+                });
                 self.tg.client = None;
                 self.tg_start();
                 self.tg_refresh_page();

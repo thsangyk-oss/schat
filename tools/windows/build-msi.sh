@@ -14,7 +14,8 @@ VERSION="0.$((ZL_BUILD / 65536)).$((ZL_BUILD % 65536))"
 export ZL_BUILD ZL_BUILD_VERSION="$VERSION"
 nice cargo build --release --target x86_64-pc-windows-gnu -p zl-app
 cp target/x86_64-pc-windows-gnu/release/zl-app.exe dist/windows/zl-app.exe
-ico=$(ls -t target/x86_64-pc-windows-gnu/release/build/zl-app-*/out/zl-sv.ico target/x86_64-pc-windows-gnu/release/build/zl-app/*/out/zl-sv.ico 2>/dev/null | head -n1)
+# The Schat icon (data/brand) for the shortcuts and Add/Remove Programs, as in the exe.
+ico=crates/zl-app/data/brand/schat.ico
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sed -e "s|@VERSION@|$VERSION|g" -e "s|@EXE@|$PWD/dist/windows/zl-app.exe|g" -e "s|@ICO@|$PWD/$ico|g" tools/windows/zl-sv.wxs > "$work/zl-sv.wxs"

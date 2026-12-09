@@ -64,6 +64,8 @@ pub enum Page {
     Hidden,
     Telegram,
     PcImport,
+    /// Settings → Kiểu thông báo trên máy tính (Windows).
+    PcNotify,
     Text { title: String, text: String },
 }
 
@@ -143,6 +145,7 @@ fn row(id: &str, kind: &str, title: impl Into<String>, detail: impl Into<String>
         danger: false,
         action: SharedString::new(),
         icon: Image::default(),
+        sel: -1,
     }
 }
 fn header(t: &str) -> ExtRow {
@@ -230,6 +233,7 @@ impl App {
                         }
                     });
                 }
+                a.tg_sync_config();
                 if a.feature_on("stickersuggest") && a.ext.sticker_words.is_empty() {
                     a.ext_call("stickers.keywords", Value::Null, |a, res| {
                         if let Ok(v) = res {
@@ -266,7 +270,8 @@ impl App {
             "draft" => self.on_remote_draft(&v),
             "watch.hit" | "reminder.due" | "saved.due" => {
                 if let Some((thread, title, body)) = ext_notification(name, json) {
-                    crate::platform::notify(&thread, &title, &body, false);
+                    let source = if crate::tg::is_tg(&thread) { crate::notice::Source::Telegram } else { crate::notice::Source::App };
+                    self.notice(crate::notice::Notice { thread, source, chat: title.clone(), sender: String::new(), text: body.clone(), silent: false });
                     if name == "reminder.due" {
                         self.toast(format!("{title}: {body}"));
                     }
@@ -754,7 +759,7 @@ impl App {
                     Step::Off | Step::Config | Step::Error(_) => {
                         rows.push(text(
                             "",
-                            "Telegram cần API ID và API hash của riêng bạn: mở https://my.telegram.org → đăng nhập bằng số Telegram → \"API development tools\" → tạo ứng dụng (tên tùy ý) → chép App api_id và App api_hash vào đây.",
+                            "Telegram cần API ID và API hash của riêng bạn: mở https://my.telegram.org → đăng nhập bằng số Telegram → \"API development tools\" → tạo ứng dụng (tên tùy ý) → chép App api_id và App api_hash vào đây. Chỉ cần nhập một lần: server giữ lại, các máy khác tự lấy và chỉ phải đăng nhập tài khoản.",
                         ));
                         rows.push(ExtRow { value: self.form("api_id").into(), ..row("api_id", "input", "API ID", "VD: 1234567") });
                         rows.push(ExtRow { value: self.form("api_hash").into(), ..row("api_hash", "input", "API hash", "32 ký tự") });
@@ -818,6 +823,56 @@ impl App {
                 }
                 self.set_page("Telegram", "Riêng máy này · không qua server", rows);
             }
+            Page::PcNotify => {
+                let p = self.settings.pc.clone();
+                let sel = |r: ExtRow, i: u8| ExtRow { sel: i as i32, ..r };
+                let mut rows = vec![
+                    header("Kiểu hiển thị"),
+                    sel(chips("pcn-style", &["Toast Windows", "Popup Schat", "Chữ chạy"]), p.style),
+                    text(
+                        "",
+                        match p.style {
+                            0 => "Thông báo của Windows: có avatar, gộp theo Zalo / Telegram trong trung tâm thông báo, trả lời ngay, nút Đã đọc và Tắt 1 giờ. Theo chế độ Không làm phiền của Windows.",
+                            1 => "Thẻ của Schat ở góc màn hình, mỗi hội thoại một thẻ (tin mới cùng hội thoại gộp vào thẻ), trả lời ngay trong thẻ. Tự ẩn sau vài giây; để chuột lên thẻ thì giữ lại. Không phụ thuộc cài đặt thông báo của Windows.",
+                            _ => "Dải chữ chạy ngang qua màn hình như trên các app xem phim; bấm vào tin để mở chat, để chuột lên dải chữ thì dừng lại.",
+                        },
+                    ),
+                ];
+                match p.style {
+                    1 => {
+                        rows.push(header("Popup"));
+                        rows.push(text("Vị trí", ""));
+                        rows.push(sel(chips("pcn-corner", &["Dưới phải", "Trên phải", "Dưới trái", "Trên trái"]), p.corner));
+                        rows.push(text("Thời gian hiển thị", ""));
+                        let secs_i = match p.secs {
+                            0 => 3,
+                            s if s <= 5 => 0,
+                            s if s <= 8 => 1,
+                            _ => 2,
+                        };
+                        rows.push(sel(chips("pcn-secs", &["5 giây", "8 giây", "15 giây", "Đến khi đóng"]), secs_i));
+                    }
+                    2 => {
+                        rows.push(header("Chữ chạy"));
+                        rows.push(text("Tốc độ", ""));
+                        rows.push(sel(chips("pcn-speed", &["Chậm", "Vừa", "Nhanh"]), p.speed));
+                        rows.push(toggle("pcn:ticker_bottom", "Chạy ở cạnh dưới màn hình", "Tắt: chạy ở cạnh trên", p.ticker_bottom));
+                    }
+                    _ => {}
+                }
+                rows.push(header("Nội dung"));
+                rows.push(toggle("pcn:group", "Gộp tin cùng hội thoại", "Một thông báo cho mỗi hội thoại: 3 tin mới nhất và số tin chưa xem", p.group));
+                rows.push(text("", "Zalo màu xanh dương, Telegram màu xanh trời, nhắc việc của Schat màu tím; mỗi thông báo có nhãn nguồn."));
+                rows.push(header("Âm thanh"));
+                let names: Vec<&str> = crate::notice::SOUNDS.iter().take(4).map(|s| s.0).collect();
+                rows.push(text("Tin Zalo", ""));
+                rows.push(sel(chips("pcn-sound-zalo", &names), p.sound_zalo));
+                rows.push(text("Tin Telegram", ""));
+                rows.push(sel(chips("pcn-sound-tg", &names), p.sound_tg));
+                rows.push(text("", "Bật/tắt âm thanh chung ở Cài đặt → Âm thanh (Telegram: trang Telegram)."));
+                rows.push(button("pcn-test", "Gửi thông báo thử", ""));
+                self.set_page("Thông báo trên máy tính", "Riêng máy này", rows);
+            }
             Page::PcImport => {
                 let mut rows = vec![text(
                     "",
@@ -846,6 +901,16 @@ impl App {
     // -- actions ------------------------------------------------------------------------------
 
     fn ext_toggle(&mut self, id: &str, v: bool) {
+        if let Some(key) = id.strip_prefix("pcn:") {
+            match key {
+                "group" => self.settings.pc.group = v,
+                "ticker_bottom" => self.settings.pc.ticker_bottom = v,
+                _ => return,
+            }
+            util::save_settings(&self.settings);
+            self.render_page();
+            return;
+        }
         if let Some(key) = id.strip_prefix("tgn:") {
             let n = &mut self.settings.tg;
             match key {
@@ -915,6 +980,35 @@ impl App {
         let (id, sub) = id.split_once('#').map(|(a, b)| (a, Some(b))).unwrap_or((id, None));
         match (id, sub) {
             ("", Some("close")) => self.ext_back(),
+            ("", Some("pcnotify")) => {
+                self.ext.back.clear();
+                self.ext.page = None;
+                self.open_ext(Page::PcNotify);
+            }
+            ("pcn-style" | "pcn-corner" | "pcn-secs" | "pcn-speed" | "pcn-sound-zalo" | "pcn-sound-tg", Some(i)) => {
+                let i: u8 = i.parse().unwrap_or(0);
+                let p = &mut self.settings.pc;
+                match id {
+                    "pcn-style" => p.style = i.min(2),
+                    "pcn-corner" => p.corner = i.min(3),
+                    "pcn-secs" => p.secs = [5, 8, 15, 0][i.min(3) as usize],
+                    "pcn-speed" => p.speed = i.min(2),
+                    "pcn-sound-zalo" => p.sound_zalo = i.min(3),
+                    _ => p.sound_tg = i.min(3),
+                }
+                util::save_settings(&self.settings);
+                #[cfg(windows)]
+                {
+                    if id.starts_with("pcn-sound") {
+                        crate::popup::play_sound(crate::notice::SOUNDS[i.min(3) as usize].1);
+                    } else {
+                        self.notice_style_changed();
+                    }
+                }
+                self.show_settings();
+                self.render_page();
+            }
+            ("pcn-test", _) => self.notice_test(),
             ("", Some("features")) => {
                 self.ext.back.clear();
                 self.ext.page = None;

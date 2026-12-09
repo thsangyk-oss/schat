@@ -185,18 +185,8 @@ impl App {
                 close_sheet(self);
                 let unread = self.thread(&arg).map(|t| t.unread).unwrap_or(0);
                 if unread > 0 {
-                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == arg) {
-                        t.unread = 0;
-                    }
-                    self.rebuild_threads();
-                    // Mark read up to its newest message (the server knows it).
-                    self.req(Command::LoadHistory { thread: arg.clone(), before: None, limit: 1 }, move |a, res| {
-                        if let Ok(RespData::History { messages, .. }) = res {
-                            if let Some(m) = messages.last() {
-                                a.fire(Command::MarkRead { thread: arg, up_to: m.id.clone() }, "");
-                            }
-                        }
-                    });
+                    self.notice_read(&arg);
+                    self.mark_thread_read(&arg);
                 } else {
                     self.fire(Command::MarkUnread { thread: arg }, "Không đánh dấu được");
                 }

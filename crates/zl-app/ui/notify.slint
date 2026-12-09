@@ -1,0 +1,331 @@
+// Desktop notifications drawn by Schat (notice.rs), instead of the Windows toast:
+// - NotifyWindow: cards in a corner of the screen, one per chat (newer messages of the chat go
+//   into its card), with reply box, "Đã đọc", "Tắt 1 giờ", closing on their own after a while.
+// - TickerWindow: a band across the top (or bottom) of the screen with the messages scrolling
+//   from right to left, like the news ticker of video apps.
+// Zalo and Telegram each have their own colour and label. Both windows are frameless, always on
+// top and do not take the focus when they appear; the Rust side sizes and places them.
+
+import { Theme, Avatar, Icon } from "theme.slint";
+
+export struct NoteCard {
+    thread: string,
+    // 0 Zalo, 1 Telegram, 2 Schat itself (reminders, tests)
+    source: int,
+    chat: string,
+    initials: string,
+    color: color,
+    avatar: image,
+    has-avatar: bool,
+    // the latest messages, one per line ("Sender: text")
+    lines: string,
+    count: int,
+    time: string,
+    replying: bool,
+    can-reply: bool,
+}
+
+export struct TickItem {
+    thread: string,
+    source: int,
+    chat: string,
+    text: string,
+}
+
+export global NoteColors {
+    out property <color> zalo: #0068ff;
+    out property <color> telegram: #2aabee;
+    out property <color> app: #7a5cf0;
+    public pure function of(source: int) -> color {
+        source == 0 ? zalo : source == 1 ? telegram : app
+    }
+    public pure function label(source: int) -> string {
+        source == 0 ? "Zalo" : source == 1 ? "Telegram" : "Schat"
+    }
+}
+
+component SourceChip inherits Rectangle {
+    in property <int> source;
+    height: 18px;
+    width: t.preferred-width + 12px;
+    border-radius: 9px;
+    background: NoteColors.of(source);
+    t := Text {
+        text: NoteColors.label(root.source);
+        color: white;
+        font-size: 10.5px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component CardButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+    callback clicked();
+    height: 28px;
+    width: t.preferred-width + 20px;
+    border-radius: 14px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? (Theme.dark ? #ffffff24 : #0000001a) : (Theme.dark ? #ffffff12 : Theme.surface2);
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    t := Text {
+        text: root.text;
+        color: root.strong ? Theme.accent : Theme.text;
+        font-size: 12px;
+        font-weight: root.strong ? 600 : 400;
+    }
+}
+
+export component NoteCardView inherits Rectangle {
+    in property <NoteCard> card;
+    callback open(string);
+    callback dismiss(string);
+    callback read(string);
+    callback mute(string);
+    callback reply(string);
+    callback send(string, string);
+    property <color> tint: NoteColors.of(card.source);
+
+    border-radius: 14px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.dark ? #ffffff14 : #00000012;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: #0000004a;
+    clip: false;
+
+    // The whole card opens the chat.
+    open-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(root.card.thread); } }
+
+    // Colour strip: where the message comes from.
+    Rectangle {
+        x: 5px;
+        y: 14px;
+        width: 4px;
+        height: parent.height - 28px;
+        border-radius: 2px;
+        background: root.tint;
+    }
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+        // Header: source, chat name, count, time, close.
+        HorizontalLayout {
+            height: 22px;
+            spacing: 8px;
+            SourceChip { source: root.card.source; y: (parent.height - self.height) / 2; }
+            Text {
+                text: root.card.chat;
+                color: Theme.text;
+                font-size: 13.5px;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.card.count > 1: Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 18px;
+                width: max(18px, cnt.preferred-width + 10px);
+                border-radius: 9px;
+                background: root.tint;
+                cnt := Text { text: root.card.count; color: white; font-size: 10.5px; font-weight: 700; }
+            }
+            Text { text: root.card.time; color: Theme.text3; font-size: 11px; vertical-alignment: center; }
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: x-ta.has-hover ? Theme.hover : transparent;
+                x-ta := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss(root.card.thread); } }
+                Icon { source: @image-url("icons/close.svg"); width: 14px; height: 14px; tint: Theme.text2; }
+            }
+        }
+        // Body: avatar and the latest messages.
+        HorizontalLayout {
+            height: 52px;
+            spacing: 10px;
+            Avatar {
+                size: 44px;
+                y: 2px;
+                initials: root.card.initials;
+                tint: root.card.color;
+                image: root.card.avatar;
+                has-image: root.card.has-avatar;
+            }
+            Text {
+                text: root.card.lines;
+                color: Theme.text2;
+                font-size: 12.5px;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: top;
+                horizontal-stretch: 1;
+            }
+        }
+        // Actions.
+        HorizontalLayout {
+            height: 28px;
+            spacing: 6px;
+            alignment: start;
+            if root.card.can-reply && !root.card.replying: CardButton { text: "Trả lời"; strong: true; clicked => { root.reply(root.card.thread); } }
+            if root.card.can-reply: CardButton { text: "Đã đọc"; clicked => { root.read(root.card.thread); } }
+            if root.card.can-reply: CardButton { text: "Tắt 1 giờ"; clicked => { root.mute(root.card.thread); } }
+            if !root.card.can-reply: CardButton { text: "Mở Schat"; strong: true; clicked => { root.open(root.card.thread); } }
+        }
+        if root.card.replying: Rectangle {
+            height: 38px;
+            border-radius: 19px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: input.has-focus ? root.tint : Theme.divider;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 4px;
+                spacing: 6px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if input.text == "": Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Trả lời " + root.card.chat + "…";
+                        color: Theme.text3;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    input := TextInput {
+                        width: parent.width;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        color: Theme.text;
+                        font-size: 13px;
+                        single-line: true;
+                        accepted => {
+                            if self.text != "" {
+                                root.send(root.card.thread, self.text);
+                                self.text = "";
+                            }
+                        }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape {
+                                root.reply("");
+                                return accept;
+                            }
+                            reject
+                        }
+                        init => { self.focus(); }
+                    }
+                }
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    y: 4px;
+                    border-radius: 15px;
+                    background: input.text == "" ? Theme.surface2 : root.tint;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if input.text != "" {
+                                root.send(root.card.thread, input.text);
+                                input.text = "";
+                            }
+                        }
+                    }
+                    Icon { source: @image-url("icons/send.svg"); width: 16px; height: 16px; tint: input.text == "" ? Theme.text3 : white; }
+                }
+            }
+        }
+    }
+}
+
+export component NotifyWindow inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    title: "Schat thông báo";
+    in property <[NoteCard]> cards;
+    // Cards grow from the bottom (bottom corners) or from the top.
+    in property <bool> bottom: true;
+    in property <length> card-w: 360px;
+    callback open(string);
+    callback dismiss(string);
+    callback read(string);
+    callback mute(string);
+    callback reply(string);
+    callback send(string, string);
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        alignment: root.bottom ? end : start;
+        for c in root.cards: NoteCardView {
+            width: root.card-w;
+            height: c.replying ? 176px : 130px;
+            card: c;
+            open(t) => { root.open(t); }
+            dismiss(t) => { root.dismiss(t); }
+            read(t) => { root.read(t); }
+            mute(t) => { root.mute(t); }
+            reply(t) => { root.reply(t); }
+            send(t, s) => { root.send(t, s); }
+        }
+    }
+}
+
+export component TickerWindow inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    title: "Schat chữ chạy";
+    in property <[TickItem]> items;
+    // x of the scrolling row inside the window; the Rust side moves the window along with the
+    // text and keeps it only as wide as the part on screen, so the rest of the screen stays
+    // clickable.
+    in property <length> offset;
+    out property <length> content-w: row.preferred-width;
+    callback open(string);
+    callback dismiss();
+
+    row := HorizontalLayout {
+        x: root.offset;
+        width: self.preferred-width;
+        spacing: 16px;
+        for it in root.items: Rectangle {
+            y: (root.height - self.height) / 2;
+            height: 30px;
+            width: ir.preferred-width;
+            border-radius: 15px;
+            background: ta.has-hover ? #1d232bf2 : #12161cd9;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            ir := HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 14px;
+                spacing: 8px;
+                SourceChip { source: it.source; y: (parent.height - self.height) / 2; }
+                Text { text: it.chat; color: white; font-size: 13.5px; font-weight: 700; vertical-alignment: center; }
+                Text { text: it.text; color: #e3e8ef; font-size: 13.5px; vertical-alignment: center; }
+            }
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(it.thread); } }
+        }
+        // Close, at the end of the row.
+        Rectangle {
+            y: (root.height - self.height) / 2;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: cta.has-hover ? #2a313af2 : #12161cd9;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            cta := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss(); } }
+            Icon { source: @image-url("icons/close.svg"); width: 14px; height: 14px; tint: white; }
+        }
+    }
+}

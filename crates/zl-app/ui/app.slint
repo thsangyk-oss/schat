@@ -8,6 +8,7 @@ import { ThreadItem, ChannelItem, StagedItem, PollOptionItem, MsgItem, ReactionC
 
 export { SnipWindow } from "snip.slint";
 export { BubbleWindow, BubbleItem } from "bubble.slint";
+export { NotifyWindow, TickerWindow, NoteCard, TickItem } from "notify.slint";
 import { ExtRow, ExtList } from "ext.slint";
 import { TgSection, TgSpaces } from "spaces.slint";
 export { ExtRow, TgSection }
@@ -348,6 +349,7 @@ export component AppWindow inherits Window {
     in property <bool> autostart;
     // Windows chat bubbles (bubbles.rs)
     in property <bool> bubbles-available;
+    in property <string> pc-notify-style;
     in property <bool> bubbles-on;
     in property <string> bubbles-detail;
     in property <bool> menu-thread-bubble;
@@ -1641,6 +1643,7 @@ export component AppWindow inherits Window {
                             chevron: root.notify-paused == "";
                             clicked => { if (root.notify-paused != "") { root.setting("snooze", "0"); } else { root.sheet = "snooze"; } }
                         }
+                        if root.bubbles-available: MenuRow { icon: @image-url("icons/monitor.svg"); text: "Kiểu thông báo trên máy tính"; detail: root.pc-notify-style; chevron: true; clicked => { root.ext-click("#pcnotify"); } }
                         MenuRow { icon: @image-url("icons/bell.svg"); text: "Gửi thông báo thử"; clicked => { root.setting("test", ""); } }
                         MenuRow { icon: @image-url("icons/settings.svg"); text: "Cài đặt thông báo của hệ thống"; detail: Theme.mobile ? "Android" : "Windows: Không làm phiền, ứng dụng ưu tiên"; chevron: true; clicked => { root.setting("fix", ""); } }
                         Rectangle { height: 8px; background: Theme.chat-bg; }

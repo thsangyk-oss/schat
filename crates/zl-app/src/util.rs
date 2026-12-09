@@ -77,6 +77,7 @@ pub fn preview_plain(m: &Message) -> String {
     p.strip_prefix("Bạn: ").map(str::to_string).unwrap_or(p)
 }
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn notification_body(title: &str, m: &Message) -> String {
     let body = preview(m);
     if !m.sender_name.is_empty() && m.sender_name != title { format!("{}: {body}", m.sender_name) } else { body }
@@ -164,6 +165,20 @@ pub fn load_settings() -> crate::Settings {
                 channels: b("tg_channels", d.channels),
             }
         },
+        pc: {
+            let d = crate::PcNotify::default();
+            let n = |k: &str, def: u32, max: u32| get(k).and_then(|v| v.parse::<u32>().ok()).filter(|v| *v <= max).unwrap_or(def);
+            crate::PcNotify {
+                style: n("pc_style", d.style as u32, 2) as u8,
+                corner: n("pc_corner", d.corner as u32, 3) as u8,
+                secs: n("pc_secs", d.secs, 600),
+                speed: n("pc_speed", d.speed as u32, 2) as u8,
+                ticker_bottom: get("pc_ticker_bottom").is_some_and(|v| v == "1"),
+                group: get("pc_group").is_none_or(|v| v == "1"),
+                sound_zalo: n("pc_sound_zalo", d.sound_zalo as u32, 9) as u8,
+                sound_tg: n("pc_sound_tg", d.sound_tg as u32, 9) as u8,
+            }
+        },
     }
 }
 
@@ -195,6 +210,18 @@ pub fn save_settings(s: &crate::Settings) {
         u8::from(s.tg.sound),
         s.tg.groups,
         u8::from(s.tg.channels)
+    ));
+    let p = &s.pc;
+    out.push_str(&format!(
+        "pc_style={}\npc_corner={}\npc_secs={}\npc_speed={}\npc_ticker_bottom={}\npc_group={}\npc_sound_zalo={}\npc_sound_tg={}\n",
+        p.style,
+        p.corner,
+        p.secs,
+        p.speed,
+        u8::from(p.ticker_bottom),
+        u8::from(p.group),
+        p.sound_zalo,
+        p.sound_tg
     ));
     let path = settings_path();
     if let Some(dir) = path.parent() {

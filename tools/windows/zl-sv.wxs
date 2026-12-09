@@ -9,8 +9,8 @@
              Description="Schat (Zalo qua server rieng)" Comments="Schat @VERSION@" />
     <MajorUpgrade DowngradeErrorMessage="A newer Schat is already installed." />
     <Media Id="1" Cabinet="zl.cab" EmbedCab="yes" />
-    <Icon Id="zlsv.ico" SourceFile="@ICO@" />
-    <Property Id="ARPPRODUCTICON" Value="zlsv.ico" />
+    <Icon Id="schat.ico" SourceFile="@ICO@" />
+    <Property Id="ARPPRODUCTICON" Value="schat.ico" />
     <!-- The app only hides to the tray when asked to close: let Restart Manager force it shut
          before replacing the exe (it also quits on WM_ENDSESSION). -->
     <Property Id="MSIRMSHUTDOWN" Value="1" />
@@ -33,14 +33,14 @@
       <Directory Id="ProgramMenuFolder">
         <Component Id="StartMenuShortcut" Guid="2BBB0287-DA0F-4EBE-9640-6B7E925902B2" Win64="yes">
           <Shortcut Id="StartLnk" Name="Schat" Description="Schat - Zalo qua server rieng"
-                    Target="[INSTALLDIR]zl-app.exe" WorkingDirectory="INSTALLDIR" Icon="zlsv.ico" />
+                    Target="[INSTALLDIR]zl-app.exe" WorkingDirectory="INSTALLDIR" Icon="schat.ico" />
           <RegistryValue Root="HKCU" Key="Software\zl-sv" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
       <Directory Id="DesktopFolder">
         <Component Id="DesktopShortcut" Guid="20527A0C-9C93-480A-B53E-64824EB0118C" Win64="yes">
           <Shortcut Id="DesktopLnk" Name="Schat" Description="Schat - Zalo qua server rieng"
-                    Target="[INSTALLDIR]zl-app.exe" WorkingDirectory="INSTALLDIR" Icon="zlsv.ico" />
+                    Target="[INSTALLDIR]zl-app.exe" WorkingDirectory="INSTALLDIR" Icon="schat.ico" />
           <RegistryValue Root="HKCU" Key="Software\zl-sv" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>

@@ -215,9 +215,27 @@ pub async fn handle(sender: &Arc<Sender>, name: &str, args_json: &str) -> ApiRes
             need("translate")?;
             ai::translate(&a).await?
         }
+        "telegram" => telegram_api(sender, name, &a).await?,
         _ => return Err(bad(format!("không có tính năng {name}"))),
     };
     Ok(RespData::Json(out.to_string()))
+}
+
+/// The Telegram API ID/hash, entered once on one device and fetched by the others (the
+/// Telegram connection itself stays on each device; only this pair is shared).
+async fn telegram_api(sender: &Sender, name: &str, a: &Value) -> ApiResult<Value> {
+    let db = sender.hub.db.clone();
+    if name == "telegram.set" {
+        let id = a.get("api_id").and_then(Value::as_i64).unwrap_or(0);
+        let hash = a.get("api_hash").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if id <= 0 || hash.len() < 16 || !hash.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(bad("API ID/hash không hợp lệ"));
+        }
+        let saved = json!({ "api_id": id, "api_hash": hash }).to_string();
+        db.run(move |db| db.set_setting("telegram_api", &saved)).await.map_err(internal)?;
+    }
+    let stored = db.run(|db| db.setting("telegram_api")).await.map_err(internal)?;
+    Ok(stored.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
 }
 
 async fn features(sender: &Sender, name: &str, a: &Value) -> ApiResult<Value> {

@@ -12,7 +12,14 @@ use crate::util;
 #[cfg(not(target_os = "android"))]
 pub fn notify(thread: &str, title: &str, body: &str, silent: bool) {
     #[cfg(windows)]
-    crate::toast::message(thread, title, body, silent);
+    crate::toast::show(crate::toast::Toast {
+        tag: thread.into(),
+        title: title.into(),
+        lines: vec![body.into()],
+        reply: !thread.is_empty(),
+        silent,
+        ..Default::default()
+    });
     #[cfg(not(windows))]
     {
         let _ = silent;
