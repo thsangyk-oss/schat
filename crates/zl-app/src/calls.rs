@@ -117,14 +117,14 @@ impl App {
             None => self.call.ringer = None,
         }
 
-        // Windows: a call card in the corner of the screen instead of popping the whole window
-        // up, unless Schat is already in front (its call screen shows it).
+        // Windows: always a small call card in the corner of the screen, never the whole window;
+        // Schat itself keeps only the small call pill (the card's "Mở" opens the full screen).
         #[cfg(windows)]
-        let card = new_ring && !self.window_focused();
+        let card = new_ring;
         #[cfg(not(windows))]
         let card = false;
         if new_ring {
-            self.ui.set_call_minimized(false);
+            self.ui.set_call_minimized(card);
             if !card {
                 let kind = if st.video { "video" } else { "thoại" };
                 platform::notify_call(&st.name, &format!("Cuộc gọi {kind} đến"));
@@ -175,6 +175,7 @@ impl App {
             if card || (self.call_card_visible() && card_phase.is_some()) {
                 if !self.call_card_show(card_phase.unwrap_or("ringing"), &status) && card {
                     // No card: the old way.
+                    self.ui.set_call_minimized(false);
                     if let Some(st) = &self.call.state {
                         platform::notify_call(&st.name, "Cuộc gọi đến");
                     }
