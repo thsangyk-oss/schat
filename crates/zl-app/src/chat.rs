@@ -174,7 +174,9 @@ impl App {
     /// Group message: tapping the sender's avatar or name opens a 1-1 chat with them.
     /// An @mention was tapped: open the 1-1 chat with that member.
     fn open_mention(&mut self, link: &str) {
-        let Some(uid) = link.strip_prefix(util::MENTION_LINK) else { return };
+        let Some(rest) = link.strip_prefix(util::MENTION_LINK) else { return };
+        // Contact cards add "#<name>".
+        let (uid, card_name) = rest.split_once('#').unwrap_or((rest, ""));
         if uid.is_empty() || uid == "-1" || uid == self.account_uin {
             return;
         }
@@ -183,7 +185,7 @@ impl App {
             .as_ref()
             .and_then(|g| g.members.iter().find(|mm| mm.uid == uid))
             .map(|mm| mm.name.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(|| card_name.to_string());
         self.open_direct(uid.to_string(), false, name);
     }
 
@@ -625,6 +627,19 @@ impl App {
                 item.media_note = c.detail().into();
                 item.media_kind = if c.video { "video" } else { "voice" }.into();
                 item.call_missed = c.missed;
+            }
+            MessageBody::Unsupported { .. } if zl_client_core::zl_proto::ContactCard::from_body(&m.body).is_some() => {
+                // Contact card: avatar, name, phone; "Nhắn tin" opens a chat with them.
+                let c = zl_client_core::zl_proto::ContactCard::from_body(&m.body).unwrap_or_default();
+                item.kind = "contact".into();
+                item.file_name = if c.name.is_empty() { "Danh thiếp".to_string() } else { c.name.clone() }.into();
+                item.media_note = c.phone.clone().into();
+                item.link_title = util::initials(&c.name).into();
+                item.link_url = format!("{}{}#{}", util::MENTION_LINK, c.uid, c.name).into();
+                if let Some(img) = self.img(&c.avatar, 112) {
+                    item.has_image = true;
+                    item.image = img;
+                }
             }
             MessageBody::Unsupported { .. } if zl_client_core::zl_proto::PollRef::from_body(&m.body).is_some() => {
                 let p = zl_client_core::zl_proto::PollRef::from_body(&m.body).unwrap_or_default();

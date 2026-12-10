@@ -307,6 +307,29 @@ async fn fix_stored_calls(hub: &Hub) -> Result<()> {
     Ok(())
 }
 
+/// Contact cards stored before they were understood (as links showing raw JSON).
+async fn fix_stored_contacts(hub: &Hub) -> Result<()> {
+    let rows = hub.db.run(|db| db.contact_card_messages()).await?;
+    let mut fixed = 0;
+    for (mut msg, json) in rows {
+        let Ok(m) = serde_json::from_str::<chat::ChatMessage>(&json) else { continue };
+        let Some(card) = crate::convert::contact_card(&m) else { continue };
+        let body = card.to_body();
+        if msg.body == body || msg.recalled {
+            continue;
+        }
+        msg.body = body;
+        let m2 = msg.clone();
+        hub.db.run(move |db| db.replace_proto(&m2)).await?;
+        hub.publish(Event::MessageUpdated(msg)).await?;
+        fixed += 1;
+    }
+    if fixed > 0 {
+        info!(fixed, "đã chuyển danh thiếp cũ sang dạng danh thiếp");
+    }
+    Ok(())
+}
+
 /// Reactions by anyone (including this account from another device), from `chat.reaction`
 /// frames. Zalo replays its reaction queues, so each event is applied once by id.
 async fn apply_reactions(hub: &Hub, me: &str, payload: &Value) {
@@ -623,6 +646,9 @@ async fn listen(hub: &Arc<Hub>, account: &ZaloAccount, session: Session) -> Resu
     }
     if let Err(e) = fix_stored_calls(hub).await {
         warn!("không chuyển được tin cuộc gọi cũ: {e:#}");
+    }
+    if let Err(e) = fix_stored_contacts(hub).await {
+        warn!("không chuyển được danh thiếp cũ: {e:#}");
     }
     let mut known = known_threads(hub).await?;
     // Resume Zalo's offline queues where the last run durably stopped.

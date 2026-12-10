@@ -32,6 +32,9 @@ pub fn preview(m: &Message) -> String {
             },
             MessageBody::Unsupported { kind, .. } => match zl_client_core::zl_proto::CallInfo::from_body(&m.body) {
                 Some(c) => c.preview(),
+                None if zl_client_core::zl_proto::ContactCard::from_body(&m.body).is_some() => {
+                    zl_client_core::zl_proto::ContactCard::from_body(&m.body).unwrap_or_default().preview()
+                }
                 None => match zl_client_core::zl_proto::PollRef::from_body(&m.body) {
                     Some(p) if !p.notice.is_empty() => p.notice,
                     Some(p) => format!("[Bình chọn] {}", p.question),

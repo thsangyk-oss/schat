@@ -848,6 +848,22 @@ impl Db {
         })
     }
 
+    /// Stored contact cards (to convert the ones saved as links).
+    pub fn contact_card_messages(&self) -> Result<Vec<(Message, String)>> {
+        self.with(|c| {
+            let mut stmt = c.prepare("SELECT proto, chat_json FROM messages WHERE chat_json LIKE '%recommened.user%'")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?)))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (blob, json) = row?;
+                if let Ok(m) = zl_proto::decode::<Message>(&blob) {
+                    out.push((m, json));
+                }
+            }
+            Ok(out)
+        })
+    }
+
     pub fn delete_for_me(&self, msg_id: &str) -> Result<bool> {
         self.with(|c| Ok(c.execute("UPDATE messages SET deleted = 1 WHERE msg_id = ?1 AND deleted = 0", [msg_id])? > 0))
     }

@@ -408,6 +408,37 @@ impl Client {
         Ok(path)
     }
 
+    /// Windows: the patch from build `from` to the newest exe
+    /// (`GET /api/update/{platform}/patch?from=`). `None`: the server has none (use the
+    /// installer). Returns the patch and the build, SHA-256 and size of the exe it makes.
+    pub async fn download_patch(&self, platform: &str, from: u64) -> Result<Option<(Vec<u8>, u64, String, u64)>, ClientError> {
+        let url = format!("{}/api/update/{platform}/patch?from={from}", self.0.config.http_base());
+        let resp = self
+            .0
+            .http
+            .get(url)
+            .bearer_auth(&self.0.config.device_token)
+            .timeout(std::time::Duration::from_secs(900))
+            .send()
+            .await
+            .map_err(|e| ClientError::Other(e.without_url().to_string()))?;
+        match resp.status().as_u16() {
+            200 => {}
+            404 => return Ok(None),
+            401 => return Err(ClientError::Api(ApiError::Unauthorized)),
+            s => return Err(ClientError::Other(format!("HTTP {s}"))),
+        }
+        let header = |k: &str| resp.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let build: u64 = header("x-target-build").parse().unwrap_or(0);
+        let sha = header("x-target-sha256");
+        let size: u64 = header("x-target-size").parse().unwrap_or(0);
+        if build == 0 || sha.len() != 64 {
+            return Ok(None);
+        }
+        let bytes = resp.bytes().await.map_err(|e| ClientError::Other(e.without_url().to_string()))?;
+        Ok(Some((bytes.to_vec(), build, sha, size)))
+    }
+
     /// An image on Zalo's CDN (avatar, sticker, pack icon) through the server's `/api/img`,
     /// cached on disk by URL.
     pub async fn image(&self, url: &str) -> Result<PathBuf, ClientError> {

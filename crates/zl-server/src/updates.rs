@@ -1,7 +1,11 @@
 //! App updates: the newest build per platform, published by `tools/publish-update.sh` into
 //! `updates/<platform>/` (inside the data folder) as the installer file plus `latest.json`.
 //! Apps ask with `Command::CheckUpdate` and download with `GET /api/update/{platform}`.
+//! Windows can also update just its exe: `GET /api/update/windows/patch?from=<build>` serves a
+//! zstd `--patch-from` patch turning that build's exe into the newest one (publish-update.sh
+//! makes them from the last few exes it keeps).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -19,6 +23,21 @@ struct Manifest {
     sha256: String,
     #[serde(default)]
     notes: String,
+    /// Windows: SHA-256 and size of the newest exe, and patches to it by old build number.
+    #[serde(default)]
+    exe_sha256: String,
+    #[serde(default)]
+    exe_size: u64,
+    #[serde(default)]
+    patches: HashMap<String, String>,
+}
+
+/// A patch from an older exe to the newest one.
+pub struct Patch {
+    pub path: PathBuf,
+    pub build: u64,
+    pub exe_sha256: String,
+    pub exe_size: u64,
 }
 
 fn known(platform: &str) -> bool {
@@ -63,4 +82,19 @@ pub async fn file(platform: &str, build: Option<u64>) -> Option<PathBuf> {
         }
     }
     Some(newest)
+}
+
+/// The patch from build `from` to the newest exe, if publish-update.sh made one.
+pub async fn patch(platform: &str, from: u64) -> Option<Patch> {
+    let (m, _) = latest(platform).await?;
+    if m.exe_sha256.is_empty() || from >= m.build {
+        return None;
+    }
+    let file = m.patches.get(&from.to_string())?;
+    if file.is_empty() || file.contains(['/', '\\']) || file.starts_with('.') {
+        return None;
+    }
+    let path = PathBuf::from(UPDATE_DIR).join(platform).join(file);
+    tokio::fs::metadata(&path).await.ok().filter(|md| md.is_file())?;
+    Some(Patch { path, build: m.build, exe_sha256: m.exe_sha256, exe_size: m.exe_size })
 }

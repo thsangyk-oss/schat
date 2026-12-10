@@ -44,6 +44,9 @@ pub(crate) struct PopupState {
     tick_stop: Option<Arc<AtomicBool>>,
     /// Which run the thread belongs to (a finished old run must not hide a new one).
     tick_gen: u64,
+    /// Fits the window to the text once Slint has laid the new items out.
+    tick_fit: Option<slint::Timer>,
+    tick_w: f32,
     call: Option<CallWindow>,
     call_shown: bool,
 }
@@ -302,9 +305,12 @@ impl App {
         while model.row_count() > MAX_TICKS {
             model.remove(0);
         }
-        // The window is exactly as wide as the text; the thread slides the whole window.
+        // The window is as wide as the text; the thread slides the whole window. Slint lays new
+        // items out only when it next renders (`content-w` lags one item behind right after the
+        // push), so make room now and fit the window to the text shortly after (tick_fit).
         w.set_offset(0.0);
-        w.window().set_size(LogicalSize::new(w.get_content_w().max(1.0), TICKER_H));
+        self.notes.pop.tick_w = w.get_content_w() + 900.0;
+        w.window().set_size(LogicalSize::new(self.notes.pop.tick_w, TICKER_H));
         if self.notes.pop.tick_shown {
             return;
         }
@@ -319,6 +325,9 @@ impl App {
             return;
         };
         clip(hwnd, 0, 0);
+        let fit = slint::Timer::default();
+        fit.start(slint::TimerMode::Repeated, Duration::from_millis(60), || with_app(|a| a.tick_fit()));
+        self.notes.pop.tick_fit = Some(fit);
         self.notes.pop.tick_shown = true;
         self.notes.pop.tick_gen += 1;
         let stop = Arc::new(AtomicBool::new(false));
@@ -326,6 +335,16 @@ impl App {
         let speed = SPEEDS[self.settings.pc.speed.min(SPEEDS.len() as u8 - 1) as usize] * sf;
         let generation = self.notes.pop.tick_gen;
         std::thread::spawn(move || slide(hwnd, r as f64, y, (l, r), speed as f64, stop, generation));
+    }
+
+    /// Fit the window to the laid-out text.
+    fn tick_fit(&mut self) {
+        let Some(w) = self.notes.pop.ticker.as_ref().map(|w| w.clone_strong()) else { return };
+        let cw = w.get_content_w().max(1.0);
+        if (cw - self.notes.pop.tick_w).abs() >= 0.5 {
+            self.notes.pop.tick_w = cw;
+            w.window().set_size(LogicalSize::new(cw, TICKER_H));
+        }
     }
 
     fn ticker_finished(&mut self, generation: u64) {
@@ -338,6 +357,7 @@ impl App {
         if let Some(stop) = self.notes.pop.tick_stop.take() {
             stop.store(true, Ordering::Relaxed);
         }
+        self.notes.pop.tick_fit = None;
         self.notes.pop.ticks.set_vec(Vec::new());
         if std::mem::take(&mut self.notes.pop.tick_shown) {
             if let Some(w) = &self.notes.pop.ticker {

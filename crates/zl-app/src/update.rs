@@ -2,6 +2,11 @@
 //! when it is newer than this one, a banner offers it, and "Cập nhật" downloads it from the
 //! server, checks it and installs it: `msiexec` (the MSI closes and restarts the app) on
 //! Windows, the system package installer on Android.
+//!
+//! Windows first tries a patch: the server keeps zstd `--patch-from` patches from recent builds'
+//! exes to the newest one, usually a few MB. The app rebuilds the new exe from its own, checks
+//! its SHA-256, swaps it in (a running exe can be renamed) and starts it; the new process waits
+//! for this one to exit. No patch for this build, or anything fails: the MSI as before.
 
 use std::time::Duration;
 
@@ -126,6 +131,16 @@ impl App {
     }
 
     fn download_update(&mut self) {
+        self.download(true);
+    }
+
+    #[cfg(windows)]
+    fn download_full(&mut self) {
+        self.download(false);
+    }
+
+    /// `try_patch`: Windows, try the exe patch before the installer.
+    fn download(&mut self, try_patch: bool) {
         let (Some(info), Some(platform), Some(client)) = (self.update.offered.clone(), platform(), self.client.clone()) else {
             return;
         };
@@ -136,7 +151,20 @@ impl App {
         self.ui.set_update_state("downloading".into());
         self.ui.set_update_progress(0.0);
         let ext = if platform == "windows" { "msi" } else { "apk" };
+        #[cfg(not(windows))]
+        let _ = try_patch;
         self.rt.spawn(async move {
+            #[cfg(windows)]
+            if try_patch && this_build() > 0 {
+                match patch::fetch_and_apply(&client, info.build).await {
+                    Ok(Some(new_exe)) => {
+                        on_ui(move |a| a.swap_and_restart(new_exe));
+                        return;
+                    }
+                    Ok(None) => {}
+                    Err(e) => eprintln!("zl-sv: bản vá không dùng được ({e}), tải bản cài đầy đủ"),
+                }
+            }
             let last = std::sync::Mutex::new(0u32);
             let res = client
                 .download_update(platform, &info, ext, |done, total| {
@@ -159,6 +187,27 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The patched exe is ready: put it in place of this one and start it.
+    #[cfg(windows)]
+    fn swap_and_restart(&mut self, new_exe: std::path::PathBuf) {
+        self.ui.set_update_state("installing".into());
+        match patch::swap(&new_exe) {
+            Ok(()) => {
+                slint::Timer::single_shot(Duration::from_millis(300), || {
+                    let _ = slint::quit_event_loop();
+                });
+            }
+            Err(e) => {
+                // Fall back to the installer.
+                self.update.busy = false;
+                self.toast(format!("Không thay được tệp chạy ({e}), tải bản cài đầy đủ…"));
+                let _ = std::fs::remove_file(&new_exe);
+                self.update.busy = false;
+                self.download_full();
+            }
+        }
     }
 
     fn run_installer(&mut self, path: &std::path::Path) {
@@ -186,6 +235,94 @@ impl App {
                 self.ui.set_update_state("available".into());
                 self.toast(format!("Không mở được trình cài: {e}"));
             }
+        }
+    }
+}
+
+/// Windows: the exe patch and the swap.
+#[cfg(windows)]
+pub(crate) mod patch {
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+
+    use sha2::Digest;
+    use zl_client_core::Client;
+
+    use super::this_build;
+
+    /// The running exe renamed out of the way, deleted by the next start.
+    const OLD_NAME: &str = "zl-app.old.exe";
+
+    /// Download the patch from this build and build the new exe next to this one
+    /// (`zl-app.new.exe`). `None`: no patch for this build (or for a different newest build).
+    pub(crate) async fn fetch_and_apply(client: &Client, want: u64) -> Result<Option<PathBuf>, String> {
+        let Some((bytes, build, sha, size)) = client.download_patch("windows", this_build()).await.map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        if build != want {
+            return Ok(None);
+        }
+        tokio::task::spawn_blocking(move || apply(&bytes, &sha, size).map(Some)).await.map_err(|e| e.to_string())?
+    }
+
+    fn apply(patch: &[u8], sha: &str, size: u64) -> Result<PathBuf, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let old = std::fs::read(&exe).map_err(|e| e.to_string())?;
+        let mut dec = zstd::stream::read::Decoder::with_ref_prefix(patch, &old).map_err(|e| e.to_string())?;
+        dec.window_log_max(31).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(size as usize);
+        dec.read_to_end(&mut out).map_err(|e| format!("giải bản vá: {e}"))?;
+        let hex: String = sha2::Sha256::digest(&out).iter().map(|b| format!("{b:02x}")).collect();
+        if !hex.eq_ignore_ascii_case(sha) || out.len() as u64 != size {
+            return Err("bản vá cho ra tệp sai SHA-256".into());
+        }
+        let new = exe.with_file_name("zl-app.new.exe");
+        std::fs::write(&new, &out).map_err(|e| e.to_string())?;
+        Ok(new)
+    }
+
+    /// Rename the running exe away, put the new one in its place and start it. It waits for
+    /// this process to exit (`--wait-pid`) before its single-instance check.
+    pub(crate) fn swap(new: &Path) -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let old = exe.with_file_name(OLD_NAME);
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::rename(new, &exe) {
+            let _ = std::fs::rename(&old, &exe);
+            return Err(e.to_string());
+        }
+        std::process::Command::new(&exe)
+            .args(["--wait-pid", &std::process::id().to_string()])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| {
+                // Put the old one back so a shortcut still finds a working app.
+                let _ = std::fs::rename(&exe, new);
+                let _ = std::fs::rename(&old, &exe);
+                e.to_string()
+            })
+    }
+
+    /// At start: after an exe update, wait for the previous process to exit (so the single-
+    /// instance check does not find it), then remove its renamed exe.
+    pub(crate) fn after_update() {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(pid) = args.iter().position(|a| a == "--wait-pid").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u32>().ok()) {
+            // SAFETY: a process handle we open, wait on and close.
+            unsafe {
+                let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+                if !h.is_null() {
+                    WaitForSingleObject(h, 15_000);
+                    CloseHandle(h);
+                }
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::fs::remove_file(exe.with_file_name(OLD_NAME));
+            let _ = std::fs::remove_file(exe.with_file_name("zl-app.new.exe"));
         }
     }
 }

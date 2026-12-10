@@ -611,6 +611,44 @@ pub struct Sticker {
 /// [`CallInfo`] as `raw_json`) so stored blobs and v1 clients keep decoding `MessageBody`.
 pub const CALL_KIND: &str = "Call";
 
+/// `MessageBody::Unsupported { kind: CONTACT_KIND, raw_json }` is a contact card (Zalo
+/// `chat.recommended` / `recommened.user`): someone shared a person's profile. Older clients
+/// show it as an unsupported message; the blob format of stored messages does not change.
+pub const CONTACT_KIND: &str = "Contact";
+
+/// A shared contact (danh thiếp).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactCard {
+    /// The person's Zalo user id (open a chat with them).
+    pub uid: String,
+    pub name: String,
+    /// Avatar URL on Zalo's CDN (through `/api/img`).
+    pub avatar: String,
+    #[serde(default)]
+    pub phone: String,
+    /// Their Zalo QR code image URL.
+    #[serde(default)]
+    pub qr: String,
+}
+
+impl ContactCard {
+    pub fn to_body(&self) -> MessageBody {
+        MessageBody::Unsupported { kind: CONTACT_KIND.into(), raw_json: serde_json::to_string(self).unwrap_or_default() }
+    }
+
+    pub fn from_body(body: &MessageBody) -> Option<Self> {
+        match body {
+            MessageBody::Unsupported { kind, raw_json } if kind == CONTACT_KIND => serde_json::from_str(raw_json).ok(),
+            _ => None,
+        }
+    }
+
+    /// Thread-list / notification text.
+    pub fn preview(&self) -> String {
+        format!("[Danh thiếp] {}", self.name)
+    }
+}
+
 /// One entry of the call log Zalo posts into a conversation after a call.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallInfo {

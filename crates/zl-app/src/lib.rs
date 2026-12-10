@@ -447,6 +447,8 @@ pub(crate) fn font_setup() {
 pub fn run() -> anyhow::Result<()> {
     font_setup();
     #[cfg(windows)]
+    update::patch::after_update();
+    #[cfg(windows)]
     if tray::signal_running_instance() {
         return Ok(());
     }

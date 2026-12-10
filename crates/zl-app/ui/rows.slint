@@ -600,6 +600,30 @@ export component Bubble inherits Rectangle {
                             }
                         }
 
+                        // Contact card (danh thiếp): avatar, name, phone, "Nhắn tin".
+                        if m.kind == "contact": VerticalLayout {
+                            spacing: 8px;
+                            padding-right: 4px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Avatar { size: 44px; initials: m.link-title; tint: Theme.accent; image: m.image; has-image: m.has-image; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: m.file-name; font-weight: 600; font-size: Theme.fs; color: Theme.bubble-text; overflow: elide; }
+                                    Text { text: m.media-note != "" ? m.media-note : "Danh thiếp Zalo"; color: Theme.bubble-meta; font-size: 12px; }
+                                }
+                            }
+                            Rectangle {
+                                height: 32px;
+                                min-width: 200px;
+                                border-radius: 16px;
+                                background: card-ta.pressed ? Theme.accent.darker(15%) : Theme.accent.with-alpha(m.outgoing ? 0.25 : 0.12);
+                                card-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-mention(m.link-url); } }
+                                Text { text: "Nhắn tin"; color: m.outgoing ? Theme.bubble-text : Theme.accent; font-weight: 600; font-size: 13px; }
+                            }
+                        }
+
                         if m.kind == "link": VerticalLayout {
                             spacing: 2px;
                             Rectangle {

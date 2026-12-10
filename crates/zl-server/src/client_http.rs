@@ -39,6 +39,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/media/{msg_id}/{role}", get(media))
         .route("/api/img", get(image_proxy))
         .route("/api/update/{platform}", get(update_file))
+        .route("/api/update/{platform}/patch", get(update_patch))
 }
 
 async fn update_file(
@@ -58,6 +59,40 @@ async fn update_file(
     info!(platform, "tải bản cập nhật");
     match ServeFile::new(path).oneshot(req).await {
         Ok(r) => r.into_response(),
+        Err(never) => match never {},
+    }
+}
+
+/// `?from=<build>`: the patch from that build's exe to the newest one (404: none, use the
+/// installer). Headers say which build it makes and that exe's SHA-256 and size.
+async fn update_patch(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    UrlPath(platform): UrlPath<String>,
+    Query(q): Query<HashMap<String, String>>,
+    req: Request,
+) -> Response {
+    if device(&st, &headers).await.is_none() {
+        return unauthorized();
+    }
+    let Some(from) = q.get("from").and_then(|b| b.parse().ok()) else {
+        return (StatusCode::BAD_REQUEST, "thiếu from").into_response();
+    };
+    let Some(p) = crate::updates::patch(&platform, from).await else {
+        return (StatusCode::NOT_FOUND, "không có bản vá").into_response();
+    };
+    info!(platform, from, to = p.build, "tải bản vá cập nhật");
+    match ServeFile::new(&p.path).oneshot(req).await {
+        Ok(r) => {
+            let mut r = r.into_response();
+            let h = r.headers_mut();
+            for (k, v) in [("x-target-build", p.build.to_string()), ("x-target-sha256", p.exe_sha256), ("x-target-size", p.exe_size.to_string())] {
+                if let Ok(v) = axum::http::HeaderValue::from_str(&v) {
+                    h.insert(k, v);
+                }
+            }
+            r
+        }
         Err(never) => match never {},
     }
 }

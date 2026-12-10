@@ -149,6 +149,11 @@ fn main() -> anyhow::Result<()> {
     mv.file_name = s("Cuộc gọi video đi");
     mv.media_note = s("1 phút 8 giây");
     mv.media_kind = s("video");
+    let mut mk = msg("ct", false, "Hùng", "", "08:12", true, true);
+    mk.kind = s("contact");
+    mk.file_name = s("Nguyễn Thị Lan");
+    mk.media_note = s("+84 900 000 000");
+    mk.link_title = s("NL");
     let mut m0 = msg("0", false, "Hùng", "Chào cả lớp 👋", "07:59", true, true);
     m0.day = s("Hôm nay");
     let messages = vec![
@@ -165,6 +170,7 @@ fn main() -> anyhow::Result<()> {
         mpv,
         mc,
         mv,
+        mk,
         msg("h", true, "", "Ok mọi người, hẹn mai gặp lại! Nhớ mang laptop để làm bài tập nhóm nhé.", "08:12", true, true),
     ];
     ui.set_messages(ModelRc::new(VecModel::from(messages)));

@@ -53,6 +53,8 @@ libc = "0.2"
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 
 [target.'cfg(windows)'.dependencies]
+# Updates as exe patches (zstd --patch-from, src/update.rs); same version the server pulls in.
+zstd = { version = "0.14", default-features = false }
 # Toasts that open the chat / reply inline (src/toast.rs); same version notify-rust pulls in.
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications"] }
 # Tray icon, single instance (src/tray.rs).

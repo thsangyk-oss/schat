@@ -5,7 +5,7 @@
 
 use zalo_core::chat::{ChatMessage, Thread};
 use zalo_core::message_model::MessageKind;
-use zl_proto::{CallInfo, MediaInfo, MediaKind, MediaState, Message, MessageBody, MsgRef, ReactionCount, ThreadSummary};
+use zl_proto::{CallInfo, ContactCard, MediaInfo, MediaKind, MediaState, Message, MessageBody, MsgRef, ReactionCount, ThreadSummary};
 
 pub fn message(thread_id: &str, m: &ChatMessage) -> Message {
     Message {
@@ -32,6 +32,9 @@ fn body(m: &ChatMessage) -> MessageBody {
     }
     if let Some(poll) = poll_ref(m) {
         return poll.to_body();
+    }
+    if let Some(card) = contact_card(m) {
+        return card.to_body();
     }
     if let Some(sticker_id) = m.sticker_id {
         return MessageBody::Sticker { sticker_id, cate_id: m.sticker_cate_id.unwrap_or(0) };
@@ -106,6 +109,36 @@ pub fn poll_ref(m: &ChatMessage) -> Option<zl_proto::PollRef> {
         action: text(content.get("action")),
         actor: text(params.get("dName")),
         notice: m.text.clone(),
+    })
+}
+
+/// A shared contact: `chat.recommended` with `content.action` `recommened.user`, `title` = name,
+/// `thumb` = avatar, `params` = their user id, `description` = JSON `{"phone":…,"qrCodeUrl":…}`.
+pub fn contact_card(m: &ChatMessage) -> Option<ContactCard> {
+    let content = m.wire_ref.fields.get("content")?;
+    let content = match content {
+        serde_json::Value::String(s) => serde_json::from_str(s).ok()?,
+        v => v.clone(),
+    };
+    if !content.get("action")?.as_str()?.eq_ignore_ascii_case("recommened.user") {
+        return None;
+    }
+    let s = |v: Option<&serde_json::Value>| match v {
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let uid = s(content.get("params"));
+    if uid.is_empty() || !uid.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let desc: serde_json::Value = content.get("description").and_then(|d| d.as_str()).and_then(|d| serde_json::from_str(d).ok()).unwrap_or_default();
+    Some(ContactCard {
+        uid,
+        name: s(content.get("title")),
+        avatar: s(content.get("thumb")),
+        phone: s(desc.get("phone")),
+        qr: s(desc.get("qrCodeUrl")),
     })
 }
 
@@ -184,9 +217,10 @@ pub fn preview(m: &Message) -> String {
             None => caption.clone(),
         },
         MessageBody::Link { title, url, .. } => if title.is_empty() { url.clone() } else { title.clone() },
-        MessageBody::Unsupported { kind, .. } => match CallInfo::from_body(&m.body) {
-            Some(c) => c.preview(),
-            None => format!("[{kind}]"),
+        MessageBody::Unsupported { kind, .. } => match (CallInfo::from_body(&m.body), ContactCard::from_body(&m.body)) {
+            (Some(c), _) => c.preview(),
+            (_, Some(c)) => c.preview(),
+            _ => format!("[{kind}]"),
         },
     };
     let text: String = text.chars().take(120).collect();
@@ -247,6 +281,21 @@ mod tests {
         );
         let info = CallInfo::from_body(&message("t", &c).body).expect("call");
         assert_eq!((info.missed, info.outgoing, info.video, info.duration_s), (false, true, false, 51));
+    }
+
+    #[test]
+    fn contact_cards_are_cards() {
+        let mut c = chat(MessageKind::Link, "Danh thiếp");
+        c.wire_ref.fields.insert(
+            "content".into(),
+            serde_json::json!({"action": "recommened.user", "title": "Lan", "params": "1234567890",
+                "thumb": "https://s120-ava-talk.zadn.vn/a.jpg",
+                "description": "{\"phone\":\"+84900000000\",\"qrCodeUrl\":\"https://qr-talk.zdn.vn/q.jpg\"}"}),
+        );
+        let m = message("t", &c);
+        let card = ContactCard::from_body(&m.body).expect("card");
+        assert_eq!((card.uid.as_str(), card.name.as_str(), card.phone.as_str()), ("1234567890", "Lan", "+84900000000"));
+        assert_eq!(preview(&m), "[Danh thiếp] Lan");
     }
 
     #[test]
