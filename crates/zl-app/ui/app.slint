@@ -8,7 +8,7 @@ import { ThreadItem, ChannelItem, StagedItem, PollOptionItem, MsgItem, ReactionC
 
 export { SnipWindow } from "snip.slint";
 export { BubbleWindow, BubbleItem } from "bubble.slint";
-export { NotifyWindow, TickerWindow, NoteCard, TickItem } from "notify.slint";
+export { NotifyWindow, TickerWindow, CallWindow, NoteCard, TickItem } from "notify.slint";
 import { ExtRow, ExtList } from "ext.slint";
 import { TgSection, TgSpaces } from "spaces.slint";
 export { ExtRow, TgSection }
@@ -338,6 +338,7 @@ export component AppWindow inherits Window {
     in property <bool> notify-preview: true;
     in property <bool> notify-sound: true;
     in property <bool> notify-focused: true;
+    in property <bool> ring-short;
     // group messages: 0 all, 1 only mentions, 2 never
     in property <int> notify-groups;
     // "Đang tạm tắt đến 14:30" or ""
@@ -1636,6 +1637,7 @@ export component AppWindow inherits Window {
                             clicked => { root.sheet = "notify-groups"; }
                         }
                         if !Theme.mobile: ToggleRow { enabled: root.notify-enabled; text: "Báo cả khi đang mở cửa sổ Schat"; detail: root.notify-focused ? "" : "Chỉ báo khi Schat chạy nền hoặc dưới khay"; checked: root.notify-focused; toggled(v) => { root.setting("focused", v ? "on" : "off"); } }
+                        ToggleRow { text: "Chỉ reo 2 hồi chuông đầu"; detail: root.ring-short ? "Cuộc gọi đến reo 2 hồi rồi im, vẫn hiện để nghe máy" : "Tắt: reo đến khi nghe hoặc người gọi dừng"; checked: root.ring-short; toggled(v) => { root.setting("ring-short", v ? "on" : "off"); } }
                         MenuRow {
                             icon: @image-url("icons/clock.svg");
                             text: root.notify-paused != "" ? root.notify-paused : "Tạm tắt thông báo";

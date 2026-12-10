@@ -6,7 +6,7 @@ use std::rc::Rc;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{Color, ComponentHandle, ModelRc, PhysicalSize, VecModel};
-use zl_app::{NoteCard, NotifyWindow, Theme, TickItem, TickerWindow};
+use zl_app::{CallWindow, NoteCard, NotifyWindow, Theme, TickItem, TickerWindow};
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -81,5 +81,19 @@ fn main() -> anyhow::Result<()> {
     t.set_offset(10.0);
     t.show()?;
     render(&window, 1200, 38, &format!("{out}/notify-ticker.png"));
+    t.hide()?;
+    for (phase, status, dark) in [("ringing", "Cuộc gọi thoại đến…", false), ("connected", "01:23", false), ("ringing", "Cuộc gọi video đến…", true)] {
+        let c = CallWindow::new()?;
+        c.global::<Theme>().set_dark(dark);
+        c.set_name("Lan Nguyễn".into());
+        c.set_initials("LN".into());
+        c.set_tint(Color::from_rgb_u8(160, 90, 200));
+        c.set_phase(phase.into());
+        c.set_status(status.into());
+        c.set_video(status.contains("video"));
+        c.show()?;
+        render(&window, 440, 120, &format!("{out}/call-{phase}{}.png", if dark { "-dark" } else { "" }));
+        c.hide()?;
+    }
     Ok(())
 }

@@ -109,17 +109,27 @@ impl App {
         };
         match ring {
             Some(incoming) if self.call.ringer.as_ref().map(|r| r.1) != Some(incoming) => {
-                self.call.ringer = Ringer::start(incoming).ok().map(|r| (r, incoming));
+                // Settings → "Chỉ reo 2 hồi chuông đầu" (the call stays on screen, silently).
+                let rings = if incoming && self.settings.ring_short { 2 } else { 0 };
+                self.call.ringer = Ringer::start(incoming, rings).ok().map(|r| (r, incoming));
             }
             Some(_) => {}
             None => self.call.ringer = None,
         }
 
+        // Windows: a call card in the corner of the screen instead of popping the whole window
+        // up, unless Schat is already in front (its call screen shows it).
+        #[cfg(windows)]
+        let card = new_ring && !self.window_focused();
+        #[cfg(not(windows))]
+        let card = false;
         if new_ring {
             self.ui.set_call_minimized(false);
-            let kind = if st.video { "video" } else { "thoại" };
-            platform::notify_call(&st.name, &format!("Cuộc gọi {kind} đến"));
-            self.bring_to_front();
+            if !card {
+                let kind = if st.video { "video" } else { "thoại" };
+                platform::notify_call(&st.name, &format!("Cuộc gọi {kind} đến"));
+                self.bring_to_front();
+            }
         }
         if st.phase == CallPhase::Ended {
             self.ui.set_call_minimized(false);
@@ -130,6 +140,8 @@ impl App {
                         a.call.state = None;
                         a.call.timer = None;
                         a.ui.set_call_phase("".into());
+                        #[cfg(windows)]
+                        a.call_card_hide();
                     }
                 })
             });
@@ -148,7 +160,32 @@ impl App {
         self.ui.set_call_muted(st.muted);
         self.ui.set_call_phase(phase_name(st.phase).into());
         self.ui.set_call_status(status_line(&st).into());
+        let status = status_line(&st);
+        let phase = phase_name(st.phase);
+        // The card follows the call while this device has it; answered elsewhere, it goes.
+        let card_phase = match st.phase {
+            CallPhase::Ringing => Some(phase),
+            CallPhase::Connecting | CallPhase::Connected | CallPhase::Dialing if st.here => Some(phase),
+            CallPhase::Ended => Some(phase),
+            _ => None,
+        };
         self.call.state = Some(st);
+        #[cfg(windows)]
+        {
+            if card || (self.call_card_visible() && card_phase.is_some()) {
+                if !self.call_card_show(card_phase.unwrap_or("ringing"), &status) && card {
+                    // No card: the old way.
+                    if let Some(st) = &self.call.state {
+                        platform::notify_call(&st.name, "Cuộc gọi đến");
+                    }
+                    self.bring_to_front();
+                }
+            } else {
+                self.call_card_hide();
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (card, card_phase, status);
 
         // Tick once a second: duration, and the microphone once permission arrives.
         if self.call.timer.is_none() {
@@ -183,6 +220,8 @@ impl App {
             return;
         };
         self.ui.set_call_status(status_line(&st).into());
+        #[cfg(windows)]
+        self.call_card_status(&status_line(&st));
         if let Some(a) = self.call.audio.as_mut() {
             if !a.has_mic() && platform::can_record_audio() {
                 match a.ensure_mic() {
@@ -241,6 +280,8 @@ impl App {
                     a.set_muted(muted);
                 }
                 self.ui.set_call_muted(muted);
+                #[cfg(windows)]
+                self.call_card_muted(muted);
                 self.fire(Command::CallMute { muted }, "Không đổi được micro");
             }
             _ => {}

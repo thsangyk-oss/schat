@@ -165,6 +165,7 @@ pub fn load_settings() -> crate::Settings {
                 channels: b("tg_channels", d.channels),
             }
         },
+        ring_short: get("ring_short").is_some_and(|v| v == "1"),
         pc: {
             let d = crate::PcNotify::default();
             let n = |k: &str, def: u32, max: u32| get(k).and_then(|v| v.parse::<u32>().ok()).filter(|v| *v <= max).unwrap_or(def);
@@ -211,6 +212,7 @@ pub fn save_settings(s: &crate::Settings) {
         s.tg.groups,
         u8::from(s.tg.channels)
     ));
+    out.push_str(&format!("ring_short={}\n", u8::from(s.ring_short)));
     let p = &s.pc;
     out.push_str(&format!(
         "pc_style={}\npc_corner={}\npc_secs={}\npc_speed={}\npc_ticker_bottom={}\npc_group={}\npc_sound_zalo={}\npc_sound_tg={}\n",

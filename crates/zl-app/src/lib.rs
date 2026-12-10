@@ -158,6 +158,8 @@ pub(crate) struct Settings {
     pub tg: TgNotify,
     /// How notifications look on the PC (notice.rs).
     pub pc: PcNotify,
+    /// Incoming calls ring only twice, then stay on screen silently.
+    pub ring_short: bool,
 }
 
 /// Desktop notification style (Settings → Kiểu thông báo trên máy tính).
@@ -223,6 +225,7 @@ impl Default for Settings {
             lock_after_min: 5,
             tg: TgNotify::default(),
             pc: PcNotify::default(),
+            ring_short: false,
         }
     }
 }

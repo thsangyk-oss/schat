@@ -113,7 +113,9 @@ pub struct Ringer {
 
 impl Ringer {
     /// `incoming`: two-tone ring; otherwise the softer "ringback" heard while dialing.
-    pub fn start(incoming: bool) -> anyhow::Result<Ringer> {
+    /// `rings`: stop after this many rings (0: ring until answered).
+    pub fn start(incoming: bool, rings: u32) -> anyhow::Result<Ringer> {
+        let stop_at = if rings == 0 { f32::INFINITY } else { rings as f32 * RING_CYCLE };
         let host = cpal::default_host();
         let output = host.default_output_device().ok_or_else(|| anyhow::anyhow!("không có loa"))?;
         let cfg = output.default_output_config()?;
@@ -125,7 +127,13 @@ impl Ringer {
                 for s in buf.iter_mut() {
                     let i = p.fetch_add(1, Ordering::Relaxed);
                     let t = i as f32 / rate;
-                    *s = if incoming { ring(t) } else { ringback(t) };
+                    *s = if t >= stop_at {
+                        0.0
+                    } else if incoming {
+                        ring(t)
+                    } else {
+                        ringback(t)
+                    };
                 }
             }
         })?;
@@ -134,9 +142,12 @@ impl Ringer {
     }
 }
 
+/// One ring of `ring` (seconds).
+const RING_CYCLE: f32 = 3.0;
+
 /// 0.4 s on, 0.2 s off, 0.4 s on, 2 s off; 440+480 Hz chord, soft attack.
 fn ring(t: f32) -> f32 {
-    let c = t % 3.0;
+    let c = t % RING_CYCLE;
     let on = c < 0.4 || (0.6..1.0).contains(&c);
     if !on {
         return 0.0;

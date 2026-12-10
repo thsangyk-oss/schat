@@ -13,7 +13,7 @@ use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, VecM
 
 use crate::bubbles::{monitor_at, NEXT_IS_BUBBLE};
 use crate::notice::{Notice, NoticeAction};
-use crate::{later, util, with_app, App, NoteCard, NotifyWindow, Theme, TickItem, TickerWindow};
+use crate::{later, util, with_app, App, CallWindow, NoteCard, NotifyWindow, Theme, TickItem, TickerWindow};
 
 /// Keep in step with ui/notify.slint.
 const CARD_W: f32 = 360.0;
@@ -45,7 +45,13 @@ pub(crate) struct PopupState {
     /// Window size last set (logical), to resize only when it changes.
     win_w: f32,
     win_x: i32,
+    call: Option<CallWindow>,
+    call_shown: bool,
 }
+
+/// The call card (logical px, with its shadow margin; keep in step with ui/notify.slint).
+const CALL_W: f32 = 440.0;
+const CALL_H: f32 = 120.0;
 
 /// Play a Windows notification sound (an alias of `HKCU\AppEvents\Schemes\Apps\.Default`).
 pub(crate) fn play_sound(alias: &str) {
@@ -369,6 +375,89 @@ impl App {
         self.popup_hide();
         self.notes.pop.cards.set_vec(Vec::new());
         self.ticker_hide();
+    }
+}
+
+impl App {
+    // -- call card -----------------------------------------------------------------------------
+
+    fn ensure_call_card(&mut self) -> Option<CallWindow> {
+        if let Some(w) = &self.notes.pop.call {
+            return Some(w.clone_strong());
+        }
+        NEXT_IS_BUBBLE.with(|f| f.set(true));
+        let w = CallWindow::new();
+        NEXT_IS_BUBBLE.with(|f| f.set(false));
+        let w = w.ok()?;
+        w.on_answer(|| later(|a| a.call_action("call-answer", "yes")));
+        w.on_decline(|| later(|a| a.call_action("call-answer", "no")));
+        w.on_hangup(|| later(|a| a.call_action("call-hangup", "")));
+        w.on_mute(|m| later(move |a| a.call_action("call-mute", if m { "on" } else { "off" })));
+        w.on_open(|| {
+            later(|a| {
+                a.call_card_hide();
+                a.ui.set_call_minimized(false);
+                a.bring_to_front();
+            })
+        });
+        self.notes.pop.call = Some(w.clone_strong());
+        Some(w)
+    }
+
+    /// Show or refresh the call card. False if it cannot be shown (use the toast instead).
+    pub(crate) fn call_card_show(&mut self, phase: &str, status: &str) -> bool {
+        let Some(st) = self.call.state.clone() else { return false };
+        let Some(w) = self.ensure_call_card() else { return false };
+        w.global::<Theme>().set_dark(self.dark());
+        let avatar = self.thread(&st.thread).and_then(|t| t.avatar_media.clone()).and_then(|u| self.img(&u, 112));
+        w.set_name(st.name.clone().into());
+        w.set_initials(util::initials(&st.name).into());
+        w.set_tint(util::tint(&st.thread));
+        w.set_has_avatar(avatar.is_some());
+        w.set_avatar(avatar.unwrap_or_default());
+        w.set_video(st.video);
+        w.set_muted(st.muted);
+        w.set_phase(phase.into());
+        w.set_status(status.into());
+        if !self.notes.pop.call_shown {
+            self.notes.pop.call_shown = true;
+            let ((l, t, r, b), sf) = monitor_at(0, 0, true);
+            let (pw, ph) = ((CALL_W * sf).round() as i32, (CALL_H * sf).round() as i32);
+            let corner = self.settings.pc.corner;
+            let x = if matches!(corner, 0 | 1) { r - pw } else { l };
+            let y = if matches!(corner, 0 | 2) { b - ph } else { t };
+            w.window().set_size(LogicalSize::new(CALL_W, CALL_H));
+            w.window().set_position(PhysicalPosition::new(x, y));
+            let _ = w.show();
+        }
+        true
+    }
+
+    /// The status line changed (duration).
+    pub(crate) fn call_card_status(&self, status: &str) {
+        if self.notes.pop.call_shown {
+            if let Some(w) = &self.notes.pop.call {
+                w.set_status(status.into());
+            }
+        }
+    }
+
+    pub(crate) fn call_card_muted(&self, muted: bool) {
+        if let Some(w) = &self.notes.pop.call {
+            w.set_muted(muted);
+        }
+    }
+
+    pub(crate) fn call_card_visible(&self) -> bool {
+        self.notes.pop.call_shown
+    }
+
+    pub(crate) fn call_card_hide(&mut self) {
+        if std::mem::take(&mut self.notes.pop.call_shown) {
+            if let Some(w) = &self.notes.pop.call {
+                let _ = w.hide();
+            }
+        }
     }
 }
 

@@ -49,6 +49,7 @@ impl App {
         self.ui.set_notify_preview(s.preview);
         self.ui.set_notify_sound(s.sound);
         self.ui.set_notify_focused(s.when_focused);
+        self.ui.set_ring_short(s.ring_short);
         self.ui.set_notify_groups(s.groups as i32);
         let paused = if s.snooze_until > now_ms() { format!("Đang tạm tắt đến {}", util::clock(s.snooze_until)) } else { String::new() };
         self.ui.set_notify_paused(paused.into());
@@ -82,6 +83,7 @@ impl App {
             "preview" => self.settings.preview = on,
             "sound" => self.settings.sound = on,
             "focused" => self.settings.when_focused = on,
+            "ring-short" => self.settings.ring_short = on,
             "groups" => {
                 self.settings.groups = value.parse().unwrap_or(0).min(2);
                 self.ui.set_sheet("".into());

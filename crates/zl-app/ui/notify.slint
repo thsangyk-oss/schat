@@ -329,3 +329,140 @@ export component TickerWindow inherits Window {
         }
     }
 }
+
+// Incoming / ongoing call (Windows): a card like a notification, with the caller and Nghe /
+// Từ chối; once answered here it shows the duration, mute, open Schat and hang up.
+component RoundAction inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> label;
+    in property <color> fill;
+    in property <color> tint: white;
+    callback clicked();
+    spacing: 4px;
+    alignment: center;
+    Rectangle {
+        width: 46px;
+        height: 46px;
+        border-radius: 23px;
+        background: ta.pressed ? fill.darker(20%) : ta.has-hover ? fill.brighter(12%) : fill;
+        ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        Icon { source: root.icon; width: 22px; height: 22px; tint: root.tint; }
+    }
+    Text { text: root.label; color: Theme.text2; font-size: 11px; horizontal-alignment: center; }
+}
+
+export component CallWindow inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    title: "Schat cuộc gọi";
+    in property <string> name;
+    in property <string> initials;
+    in property <color> tint;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    // "ringing", "connecting", "connected", "ended"
+    in property <string> phase;
+    in property <string> status;
+    in property <bool> video;
+    in property <bool> muted;
+    callback answer();
+    callback decline();
+    callback hangup();
+    callback mute(bool);
+    callback open();
+
+    property <bool> ringing: phase == "ringing";
+    // 0..1 every 1.6 s while ringing: the waves around the avatar.
+    property <float> wave: ringing ? Math.mod(animation-tick() / 1ms, 1600) / 1600 : 0;
+
+    Rectangle {
+        x: 14px;
+        y: 14px;
+        width: parent.width - 28px;
+        height: parent.height - 28px;
+        border-radius: 18px;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff14 : #00000012;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000055;
+
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 12px;
+            // Avatar with the ringing waves.
+            Rectangle {
+                width: 64px;
+                for i in [0, 1]: Rectangle {
+                    property <float> p: Math.mod(root.wave + i * 0.5, 1);
+                    visible: root.ringing;
+                    width: 52px + 22px * p;
+                    height: self.width;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.width / 2;
+                    background: #2fbf71.with-alpha(0.35 * (1 - p));
+                }
+                Avatar {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 52px;
+                    initials: root.initials;
+                    tint: root.tint;
+                    image: root.avatar;
+                    has-image: root.has-avatar;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        height: 18px;
+                        width: zl.preferred-width + 12px;
+                        border-radius: 9px;
+                        background: NoteColors.zalo;
+                        zl := Text { text: root.video ? "Zalo · video" : "Zalo"; color: white; font-size: 10.5px; font-weight: 700; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text { text: root.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                Text {
+                    text: root.status;
+                    color: root.phase == "connected" ? #2fa86a : root.phase == "ended" ? Theme.danger : Theme.text2;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            if root.ringing: HorizontalLayout {
+                spacing: 10px;
+                alignment: center;
+                RoundAction { icon: @image-url("icons/phone-off.svg"); label: "Từ chối"; fill: #e5484d; clicked => { root.decline(); } }
+                RoundAction { icon: @image-url("icons/phone.svg"); label: "Nghe"; fill: #2fbf71; clicked => { root.answer(); } }
+            }
+            if root.phase == "connecting" || root.phase == "connected": HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
+                RoundAction {
+                    icon: root.muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
+                    label: root.muted ? "Bật mic" : "Tắt mic";
+                    fill: root.muted ? Theme.text : (Theme.dark ? #ffffff1f : Theme.surface2);
+                    tint: root.muted ? Theme.raised : Theme.text;
+                    clicked => { root.mute(!root.muted); }
+                }
+                RoundAction {
+                    icon: @image-url("icons/expand.svg");
+                    label: "Mở";
+                    fill: Theme.dark ? #ffffff1f : Theme.surface2;
+                    tint: Theme.text;
+                    clicked => { root.open(); }
+                }
+                RoundAction { icon: @image-url("icons/phone-off.svg"); label: "Cúp máy"; fill: #e5484d; clicked => { root.hangup(); } }
+            }
+        }
+    }
+}
