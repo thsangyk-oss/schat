@@ -855,7 +855,7 @@ impl App {
                     2 => {
                         rows.push(header("Chữ chạy"));
                         rows.push(text("Tốc độ", ""));
-                        rows.push(sel(chips("pcn-speed", &["Chậm", "Vừa", "Nhanh"]), p.speed));
+                        rows.push(sel(chips("pcn-speed", &["Chậm", "Vừa", "Nhanh", "Rất nhanh"]), p.speed));
                         rows.push(toggle("pcn:ticker_bottom", "Chạy ở cạnh dưới màn hình", "Tắt: chạy ở cạnh trên", p.ticker_bottom));
                     }
                     _ => {}
@@ -992,7 +992,7 @@ impl App {
                     "pcn-style" => p.style = i.min(2),
                     "pcn-corner" => p.corner = i.min(3),
                     "pcn-secs" => p.secs = [5, 8, 15, 0][i.min(3) as usize],
-                    "pcn-speed" => p.speed = i.min(2),
+                    "pcn-speed" => p.speed = i.min(3),
                     "pcn-sound-zalo" => p.sound_zalo = i.min(3),
                     _ => p.sound_tg = i.min(3),
                 }

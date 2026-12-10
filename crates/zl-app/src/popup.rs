@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slint::winit_030::WinitWindowAccessor;
@@ -23,6 +25,8 @@ const PAD: f32 = 14.0;
 const GAP: f32 = 10.0;
 const MAX_CARDS: usize = 4;
 const TICKER_H: f32 = 38.0;
+/// Ticker speeds, logical px per second: chậm, vừa, nhanh, rất nhanh.
+pub(crate) const SPEEDS: [f32; 4] = [70.0, 120.0, 190.0, 320.0];
 const MAX_TICKS: usize = 30;
 
 #[derive(Default)]
@@ -36,15 +40,10 @@ pub(crate) struct PopupState {
     ticker: Option<TickerWindow>,
     ticks: Rc<VecModel<TickItem>>,
     tick_shown: bool,
-    tick_timer: Option<slint::Timer>,
-    /// Left of the text, in logical px from the monitor's left edge.
-    offset: f32,
-    last: Option<Instant>,
-    /// The monitor the band runs on: physical work area left/right, band top, scale.
-    band: (i32, i32, i32, f32),
-    /// Window size last set (logical), to resize only when it changes.
-    win_w: f32,
-    win_x: i32,
+    /// The thread moving the band; set to stop it.
+    tick_stop: Option<Arc<AtomicBool>>,
+    /// Which run the thread belongs to (a finished old run must not hide a new one).
+    tick_gen: u64,
     call: Option<CallWindow>,
     call_shown: bool,
 }
@@ -303,65 +302,42 @@ impl App {
         while model.row_count() > MAX_TICKS {
             model.remove(0);
         }
+        // The window is exactly as wide as the text; the thread slides the whole window.
+        w.set_offset(0.0);
+        w.window().set_size(LogicalSize::new(w.get_content_w().max(1.0), TICKER_H));
         if self.notes.pop.tick_shown {
             return;
         }
-        // The work area of the main screen, its top (or bottom) edge.
+        // The work area of the main screen, near its top (or bottom) edge.
         let ((l, t, r, b), sf) = monitor_at(0, 0, true);
         let ph = (TICKER_H * sf).round() as i32;
         let y = if self.settings.pc.ticker_bottom { b - ph - (8.0 * sf) as i32 } else { t + (8.0 * sf) as i32 };
-        self.notes.pop.band = (l, r, y, sf);
-        self.notes.pop.tick_shown = true;
-        self.notes.pop.offset = (r - l) as f32 / sf;
-        self.notes.pop.last = Some(Instant::now());
-        self.notes.pop.win_w = 0.0;
-        self.notes.pop.win_x = i32::MIN;
-        // Start as a sliver at the right edge; ticker_step widens it as the text comes in.
-        w.set_offset(0.0);
-        w.window().set_size(LogicalSize::new(1.0, TICKER_H));
-        w.window().set_position(PhysicalPosition::new(r - 1, y));
+        w.window().set_position(PhysicalPosition::new(r, y));
         let _ = w.show();
-        let t = slint::Timer::default();
-        t.start(slint::TimerMode::Repeated, Duration::from_millis(16), || with_app(|a| a.ticker_step()));
-        self.notes.pop.tick_timer = Some(t);
+        let Some(hwnd) = hwnd_of(w.window()) else {
+            let _ = w.hide();
+            return;
+        };
+        clip(hwnd, 0, 0);
+        self.notes.pop.tick_shown = true;
+        self.notes.pop.tick_gen += 1;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.notes.pop.tick_stop = Some(stop.clone());
+        let speed = SPEEDS[self.settings.pc.speed.min(SPEEDS.len() as u8 - 1) as usize] * sf;
+        let generation = self.notes.pop.tick_gen;
+        std::thread::spawn(move || slide(hwnd, r as f64, y, (l, r), speed as f64, stop, generation));
     }
 
-    /// One frame: move the band left; stop when everything went by. The mouse on it pauses.
-    fn ticker_step(&mut self) {
-        let Some(w) = self.notes.pop.ticker.as_ref().map(|w| w.clone_strong()) else { return };
-        let now = Instant::now();
-        let dt = self.notes.pop.last.replace(now).map(|l| now.duration_since(l).as_secs_f32()).unwrap_or(0.0).min(0.1);
-        if pointer_over(w.window()) {
-            return;
-        }
-        let speed = [70.0, 120.0, 190.0][self.settings.pc.speed.min(2) as usize];
-        self.notes.pop.offset -= speed * dt;
-        let (l, r, y, sf) = self.notes.pop.band;
-        let screen_w = (r - l) as f32 / sf;
-        let off = self.notes.pop.offset;
-        let cw = w.get_content_w();
-        if off + cw <= 0.0 {
+    fn ticker_finished(&mut self, generation: u64) {
+        if generation == self.notes.pop.tick_gen {
             self.ticker_hide();
-            return;
-        }
-        // The window covers only the part of the text that is on screen, in steps of STEP px
-        // so it is moved/resized a few times a second rather than every frame.
-        const STEP: f32 = 96.0;
-        let left = ((off / STEP).floor() * STEP).max(0.0);
-        let right = (((off + cw) / STEP).ceil() * STEP).min(screen_w);
-        let width = (right - left).max(1.0);
-        w.set_offset(off - left);
-        let x = l + (left * sf).round() as i32;
-        if (width - self.notes.pop.win_w).abs() >= 0.5 || x != self.notes.pop.win_x {
-            self.notes.pop.win_w = width;
-            self.notes.pop.win_x = x;
-            w.window().set_size(LogicalSize::new(width, TICKER_H));
-            w.window().set_position(PhysicalPosition::new(x, y));
         }
     }
 
     fn ticker_hide(&mut self) {
-        self.notes.pop.tick_timer = None;
+        if let Some(stop) = self.notes.pop.tick_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         self.notes.pop.ticks.set_vec(Vec::new());
         if std::mem::take(&mut self.notes.pop.tick_shown) {
             if let Some(w) = &self.notes.pop.ticker {
@@ -463,4 +439,77 @@ impl App {
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// The Win32 window handle of a shown Slint window.
+fn hwnd_of(w: &slint::Window) -> Option<isize> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    w.with_winit_window(|ww| match ww.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    })
+    .flatten()
+}
+
+/// Show only columns `from..to` of the window (window coordinates), so the band never spills
+/// onto a neighbouring monitor. Clipping is done by the compositor: nothing is redrawn.
+fn clip(hwnd: isize, from: i32, to: i32) {
+    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+    // SAFETY: a region we create and hand over to the system (SetWindowRgn owns it after).
+    unsafe {
+        let rgn = CreateRectRgn(from, 0, to.max(from), 4096);
+        SetWindowRgn(hwnd as _, rgn, 1);
+    }
+}
+
+/// The ticker's own thread: once per screen refresh (DwmFlush waits for the compositor) move
+/// the window left by `speed` px/s. The text inside never changes, so there is nothing to
+/// redraw and the motion stays smooth. The mouse on the visible part pauses it. When the text
+/// has gone past the left edge, tell the UI.
+fn slide(hwnd: isize, start_x: f64, y: i32, (left, right): (i32, i32), speed: f64, stop: Arc<AtomicBool>, generation: u64) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Dwm::DwmFlush;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    let mut x = start_x;
+    let mut last = Instant::now();
+    let mut shown = (i32::MIN, 0, 0);
+    while !stop.load(Ordering::Relaxed) {
+        // SAFETY: plain Win32 calls on our own window handle and stack structs.
+        unsafe {
+            if DwmFlush() != 0 {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        }
+        let now = Instant::now();
+        let dt = now.duration_since(last).as_secs_f64().min(0.1);
+        last = now;
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut p = POINT { x: 0, y: 0 };
+        // SAFETY: as above.
+        let (width, over) = unsafe {
+            GetWindowRect(hwnd as _, &mut rc);
+            let over = GetCursorPos(&mut p) != 0 && p.y >= rc.top && p.y < rc.bottom && p.x >= rc.left.max(left) && p.x < rc.right.min(right);
+            (rc.right - rc.left, over)
+        };
+        if !over {
+            x -= speed * dt;
+        }
+        let xi = x.round() as i32;
+        if xi + width < left {
+            crate::on_ui(move |a| a.ticker_finished(generation));
+            return;
+        }
+        let from = (left - xi).max(0);
+        let to = (right - xi).min(width);
+        if (xi, from, to) != shown {
+            shown = (xi, from, to);
+            clip(hwnd, from, to);
+            // SAFETY: as above; async so a busy UI thread does not hold the band up.
+            unsafe {
+                SetWindowPos(hwnd as _, std::ptr::null_mut(), xi, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+            }
+        }
+    }
 }

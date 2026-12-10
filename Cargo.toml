@@ -46,7 +46,10 @@ toml = "0.9"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
-lto = "thin"
+# Fast rebuilds on the N100 (4 slow cores): no LTO and incremental, so a change only recompiles
+# what it touched (~1–2 min instead of ~4–5 per platform). The binaries are a bit larger.
+lto = false
+incremental = true
 strip = "debuginfo"
 
 [profile.dev]

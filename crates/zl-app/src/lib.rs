@@ -171,7 +171,7 @@ pub(crate) struct PcNotify {
     pub corner: u8,
     /// Seconds a popup stays (0: until closed).
     pub secs: u32,
-    /// Ticker speed: 0 slow, 1 normal, 2 fast.
+    /// Ticker speed: 0 slow, 1 normal, 2 fast, 3 very fast (popup::SPEEDS).
     pub speed: u8,
     /// Ticker band: false top of the screen, true bottom.
     pub ticker_bottom: bool,

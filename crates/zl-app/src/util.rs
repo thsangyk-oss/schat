@@ -173,7 +173,7 @@ pub fn load_settings() -> crate::Settings {
                 style: n("pc_style", d.style as u32, 2) as u8,
                 corner: n("pc_corner", d.corner as u32, 3) as u8,
                 secs: n("pc_secs", d.secs, 600),
-                speed: n("pc_speed", d.speed as u32, 2) as u8,
+                speed: n("pc_speed", d.speed as u32, 3) as u8,
                 ticker_bottom: get("pc_ticker_bottom").is_some_and(|v| v == "1"),
                 group: get("pc_group").is_none_or(|v| v == "1"),
                 sound_zalo: n("pc_sound_zalo", d.sound_zalo as u32, 9) as u8,
