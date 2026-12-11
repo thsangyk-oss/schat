@@ -144,7 +144,7 @@ impl Sender {
         }
         .map_err(|e| self.zalo(e))?;
 
-        let sent = ChatMessage {
+        let mut sent = ChatMessage {
             id: extract_msg_id(&resp).unwrap_or_default(),
             client_message_id: key.clone(),
             text,
@@ -155,6 +155,14 @@ impl Sender {
             reply_to_text: quoted.as_ref().map(|q| q.text.clone()),
             ..Default::default()
         };
+        // Keep the @mentions the way Zalo stores them, so every device draws them (GetExtras).
+        if !mentions.is_empty() {
+            let list: Vec<Value> = mentions
+                .iter()
+                .map(|m| serde_json::json!({ "uid": m.user, "pos": m.pos, "len": m.len, "type": if m.user == "-1" { 1 } else { 0 } }))
+                .collect();
+            sent.wire_ref.fields.insert("mentions".into(), Value::Array(list));
+        }
         let msg_id = self.record_own(&key, &thread, is_group, sent).await?;
         Ok(RespData::Sent { client_msg_id, msg_id })
     }

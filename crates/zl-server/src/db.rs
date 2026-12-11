@@ -541,6 +541,25 @@ impl Db {
         })
     }
 
+    /// Give media that expired recently (before it had all its "gone" retries) another chance;
+    /// returns the msg_ids put back in the queue.
+    pub fn retry_recent_expired(&self, within_ms: i64) -> Result<Vec<String>> {
+        let max_attempts = crate::media::GONE_ATTEMPTS;
+        self.with(|c| {
+            let tx = c.transaction()?;
+            let cond = "state = 'Expired' AND attempts < ?1 AND updated_ms >= ?2";
+            let since = now_ms() - within_ms;
+            let ids: Vec<String> = {
+                let mut stmt = tx.prepare(&format!("SELECT DISTINCT msg_id FROM media WHERE {cond}"))?;
+                let rows = stmt.query_map(params![max_attempts, since], |r| r.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            tx.execute(&format!("UPDATE media SET state = 'Pending', next_try_ms = 0 WHERE {cond}"), params![max_attempts, since])?;
+            tx.commit()?;
+            Ok(ids)
+        })
+    }
+
     /// Record a failed attempt. `final_state` ends retries (`Expired`/`Failed`); otherwise the
     /// job is retried after `retry_in_ms`.
     pub fn fail_media(&self, msg_id: &str, role: &str, error: &str, final_state: Option<&str>, retry_in_ms: i64) -> Result<()> {

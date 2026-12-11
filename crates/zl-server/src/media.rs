@@ -25,6 +25,11 @@ use crate::ingest::Hub;
 pub const MEDIA_DIR: &str = "media";
 const NETWORK_POLL: Duration = Duration::from_secs(30);
 const MAX_ATTEMPTS: i64 = 8;
+/// Zalo's CDN can answer 404 for a few seconds after a (forwarded) photo arrives, so "gone"
+/// answers are retried this many times (2, 4, 8 min apart) before the item is marked Expired.
+pub(crate) const GONE_ATTEMPTS: i64 = 4;
+/// On start, items that expired within this window get another chance.
+const RETRY_EXPIRED_WITHIN_MS: i64 = 2 * 24 * 3600 * 1000;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// What the `media_mode` setting allows.
@@ -192,6 +197,16 @@ pub async fn run(hub: Arc<Hub>, account: Arc<ZaloAccount>) {
     if let Err(e) = std::fs::create_dir_all(MEDIA_DIR) {
         warn!("không tạo được thư mục media: {e}");
     }
+    match hub.db.run(|db| db.retry_recent_expired(RETRY_EXPIRED_WITHIN_MS)).await {
+        Ok(ids) if !ids.is_empty() => {
+            info!(count = ids.len(), "thử tải lại media vừa bị bỏ");
+            for id in ids {
+                let _ = publish_state(&hub, &id).await;
+            }
+        }
+        Ok(_) => {}
+        Err(e) => warn!("không đưa lại được media hết hạn: {e:#}"),
+    }
     apply_policy(&hub).await;
     if let Err(e) = backfill(&hub).await {
         warn!("không bổ sung được hàng đợi media: {e:#}");
@@ -239,7 +254,7 @@ async fn download<C: HttpGet>(hub: &Hub, http: &C, job: MediaJob, base: &Path) {
             let text = format!("{e:#}");
             let gone = text.contains("HTTP 403") || text.contains("HTTP 404") || text.contains("HTTP 410");
             let attempts = job.attempts + 1;
-            let final_state = if gone {
+            let final_state = if gone && attempts >= GONE_ATTEMPTS {
                 Some("Expired")
             } else if attempts >= MAX_ATTEMPTS {
                 Some("Failed")
@@ -520,8 +535,12 @@ mod tests {
         assert_eq!((mime.as_str(), size), ("image/jpeg", 8));
         assert_eq!(std::fs::read(&path).unwrap(), b"jpegdata");
         let job2 = MediaJob { msg_id: "m2".into(), role: "thumb".into(), kind: "Photo".into(), url: "u".into(), attempts: 0 };
-        download(&hub, &Fake(vec![], 404), job2, &dir).await;
+        download(&hub, &Fake(vec![], 404), job2.clone(), &dir).await;
+        assert_eq!(hub.db.media_file("m2", "thumb").unwrap().unwrap().0, "Pending");
+        download(&hub, &Fake(vec![], 404), MediaJob { attempts: GONE_ATTEMPTS - 1, ..job2 }, &dir).await;
         assert_eq!(hub.db.media_file("m2", "thumb").unwrap().unwrap().0, "Expired");
+        assert_eq!(hub.db.retry_recent_expired(60_000).unwrap(), vec!["m2".to_string()]);
+        assert_eq!(hub.db.media_file("m2", "thumb").unwrap().unwrap().0, "Pending");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

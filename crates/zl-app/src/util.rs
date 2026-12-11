@@ -599,6 +599,35 @@ pub fn mention_markdown(text: &str, mentions: &[zl_client_core::zl_proto::Mentio
     Some(out)
 }
 
+/// "@Name" of known members in `text` (longest names first, no overlaps), with UTF-16 offsets.
+pub fn guess_mentions<'a>(text: &str, members: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<zl_client_core::zl_proto::Mention> {
+    let mut names: Vec<(&str, &str)> = members.filter(|(_, n)| !n.trim().is_empty()).collect();
+    names.sort_by_key(|(_, n)| std::cmp::Reverse(n.chars().count()));
+    let mut taken: Vec<(usize, usize)> = Vec::new();
+    let mut out = Vec::new();
+    for (uid, name) in names {
+        let needle = format!("@{name}");
+        let mut from = 0;
+        while let Some(i) = text[from..].find(&needle) {
+            let (a, b) = (from + i, from + i + needle.len());
+            from = b;
+            // The name must end there (not "@An" inside "@Anh").
+            if text[b..].chars().next().is_some_and(|c| c.is_alphanumeric()) {
+                continue;
+            }
+            if taken.iter().any(|&(x, y)| a < y && x < b) {
+                continue;
+            }
+            taken.push((a, b));
+            let pos = text[..a].encode_utf16().count() as u32;
+            let len = needle.encode_utf16().count() as u32;
+            out.push(zl_client_core::zl_proto::Mention { user: uid.to_string(), pos, len });
+        }
+    }
+    out.sort_by_key(|m| m.pos);
+    out
+}
+
 /// Escape text for Slint's markdown so it is shown literally; line breaks stay line breaks.
 fn md_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
@@ -618,6 +647,14 @@ fn md_escape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guesses_own_mentions() {
+        let text = "Chào @Anh Tú và @An, nhờ @Anh xem";
+        let ms = super::guess_mentions(text, [("1", "Anh"), ("2", "Anh Tú"), ("3", "An")].into_iter());
+        let got: Vec<(&str, u32, u32)> = ms.iter().map(|m| (m.user.as_str(), m.pos, m.len)).collect();
+        assert_eq!(got, vec![("2", 5, 7), ("3", 16, 3), ("1", 25, 4)]);
+    }
+
     #[test]
     fn mentions_become_bold_links_without_at() {
         use zl_client_core::zl_proto::Mention;

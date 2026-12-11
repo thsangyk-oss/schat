@@ -586,8 +586,15 @@ impl App {
                 item.kind = "text".into();
                 item.text = text.clone().into();
                 // @mentions: the server's extras know them for received messages too.
-                let mentions = extra.as_ref().map(|x| &x.mentions).filter(|l| !l.is_empty()).unwrap_or(mentions);
-                if let Some(md) = util::mention_markdown(text, mentions) {
+                let mut mentions = extra.as_ref().map(|x| &x.mentions).filter(|l| !l.is_empty()).unwrap_or(mentions).clone();
+                // Our own messages sent from Schat before the server kept their mentions: find
+                // "@<member name>" in the text.
+                if mentions.is_empty() && m.outgoing && text.contains('@') {
+                    if let Some(g) = &self.group {
+                        mentions = util::guess_mentions(text, g.members.iter().map(|mm| (mm.uid.as_str(), mm.name.as_str())));
+                    }
+                }
+                if let Some(md) = util::mention_markdown(text, &mentions) {
                     if let Ok(styled) = slint::StyledText::from_markdown(&md) {
                         item.has_styled = true;
                         item.styled = styled;
