@@ -302,13 +302,10 @@ fn convert(m: &TgMessage, thread: &str) -> Message {
         },
         Some(Media::Sticker(s)) => MessageBody::Text { text: format!("[Nhãn dán{}]", { let e = s.emoji(); if e.is_empty() { String::new() } else { format!(" {e}") } }), mentions: vec![] },
         Some(Media::Document(d)) => {
-            let name = d.name().map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| "tệp".into());
-            let what = match d.mime_type().unwrap_or("") {
-                t if t.starts_with("audio/ogg") => "Tin nhắn thoại".to_string(),
-                t if t.starts_with("video/") => "Video".to_string(),
-                _ => format!("Tệp {name}"),
-            };
-            MessageBody::Text { text: if text.is_empty() { format!("[{what}]") } else { format!("[{what}] {text}") }, mentions: vec![] }
+            let mime = d.mime_type().unwrap_or("").to_string();
+            let voice = mime.starts_with("audio/ogg");
+            let name = d.name().map(str::to_string).filter(|n| !n.is_empty());
+            file_body(thread, m.id(), &text, file_name(name, &mime, voice), d.size().map(|s| s as u64))
         }
         Some(Media::Poll(_)) => MessageBody::Text { text: format!("[Bình chọn] {text}"), mentions: vec![] },
         Some(Media::Contact(_)) => MessageBody::Text { text: "[Danh thiếp]".into(), mentions: vec![] },
@@ -717,7 +714,7 @@ impl App {
         let (Some(c), Some(peer)) = (self.tg.client.clone(), self.tg.peers.get(base_of(&m.thread)).cloned()) else { return };
         let Some(num) = tg_msg_number(&m.id) else { return };
         let id = m.id.clone();
-        let path = zl_client_core::cache_dir().join("telegram").join(format!("{}.jpg", id.replace([':', '/'], "_")));
+        let path = tg_photo_path(&id);
         self.rt.spawn(async move {
             let ok = path.exists()
                 || match c.get_messages_by_id(peer, &[num]).await {
@@ -736,6 +733,70 @@ impl App {
                 if let Some((buf, w, h)) = decoded {
                     a.thumbs.insert(id.clone(), (Image::from_rgba8(buf), w, h));
                     a.update_message(&id, |_| {});
+                }
+            });
+        });
+    }
+
+    /// Download a Telegram message's file (once), then open it (desktop) or save it to Downloads.
+    pub(crate) fn tg_open_file(&mut self, id: String, info: MediaInfo, open: bool) {
+        let thread = id.rsplit_once(':').map(|(t, _)| t.to_string()).unwrap_or_default();
+        let (Some(c), Some(peer)) = (self.tg.client.clone(), self.tg.peers.get(base_of(&thread)).cloned()) else {
+            self.toast("Chưa kết nối Telegram".into());
+            return;
+        };
+        let Some(num) = tg_msg_number(&id) else { return };
+        let name = info.file_name.clone().unwrap_or_else(|| if info.kind == MediaKind::Photo { "anh.jpg".into() } else { "tep".into() });
+        let path = if info.kind == MediaKind::Photo { tg_photo_path(&id) } else { tg_file_path(&id, &name) };
+        let size = info.size_bytes.map(|s| format!(" ({})", crate::util::size_text(s))).unwrap_or_default();
+        if !path.exists() {
+            self.toast(format!("Đang tải {name}{size} từ Telegram…"));
+        }
+        self.rt.spawn(async move {
+            let got: Result<(), String> = if path.exists() {
+                Ok(())
+            } else {
+                let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+                let part = path.with_extension("part");
+                match c.get_messages_by_id(peer, &[num]).await {
+                    Ok(list) => match list.into_iter().flatten().next() {
+                        Some(m) => match m.download_media(&part).await {
+                            Ok(true) => std::fs::rename(&part, &path).map_err(|e| e.to_string()),
+                            Ok(false) => Err("tin không có tệp".into()),
+                            Err(e) => Err(e.to_string()),
+                        },
+                        None => Err("không thấy tin".into()),
+                    },
+                    Err(e) => Err(e.to_string()),
+                }
+            };
+            let res = got.and_then(|_| {
+                if open && !cfg!(target_os = "android") {
+                    crate::util::open_file(&path).map(|_| None).map_err(|e| e.to_string())
+                } else {
+                    crate::platform::save_to_downloads(&path, &name, open).map(Some).map_err(|e| e.to_string())
+                }
+            });
+            on_ui(move |a| match res {
+                Ok(Some(saved)) => a.toast(format!("Đã lưu: {saved}")),
+                Ok(None) => {}
+                Err(e) => a.toast(format!("Không tải được tệp Telegram: {e}")),
+            });
+        });
+    }
+
+    /// Viewer: the full-size Telegram photo (downloaded with the chat's preview).
+    pub(crate) fn tg_viewer_original(&mut self, id: String) {
+        let path = tg_photo_path(&id);
+        self.rt.spawn(async move {
+            let decoded = tokio::task::spawn_blocking(move || crate::images::decode_file(&path, crate::images::VIEWER_MAX)).await.ok().flatten();
+            on_ui(move |a| {
+                if a.viewer_msg.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                if let Some((buf, _, _)) = decoded {
+                    a.ui.set_viewer_image(Image::from_rgba8(buf));
+                    a.ui.set_viewer_has_image(true);
                 }
             });
         });
@@ -778,6 +839,11 @@ impl App {
         let Some(thread) = self.current.clone() else { return };
         let (Some(c), Some(peer)) = (self.tg.client.clone(), self.tg.peers.get(base_of(&thread)).cloned()) else { return };
         let reply = topic_of(&thread).filter(|t| *t != 1);
+        let total = paths.len();
+        if total == 0 {
+            return;
+        }
+        self.toast(if total == 1 { "Đang gửi tệp lên Telegram…".into() } else { format!("Đang gửi {total} tệp lên Telegram…") });
         self.rt.spawn(async move {
             for p in paths {
                 let photo = matches!(p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref(), Some("jpg" | "jpeg" | "png" | "webp"));
@@ -1415,6 +1481,67 @@ fn names_of(users: &[tl::enums::User], chats: &[tl::enums::Chat]) -> HashMap<Str
     out
 }
 
+/// A Telegram document (file, video, voice…) as a file card; opened by downloading it (`tg_open_file`).
+fn file_body(thread: &str, id: i32, text: &str, name: String, size: Option<u64>) -> MessageBody {
+    MessageBody::Media {
+        caption: if text.is_empty() { "[Tệp]".into() } else { text.to_string() },
+        items: vec![MediaInfo {
+            id: msg_id(thread, id),
+            kind: MediaKind::File,
+            file_name: Some(name),
+            size_bytes: size,
+            width: None,
+            height: None,
+            thumb: MediaState::Failed,
+            original: MediaState::Ready,
+        }],
+    }
+}
+
+/// A name to show and save a document under (voice notes and videos often have none).
+fn file_name(name: Option<String>, mime: &str, voice: bool) -> String {
+    if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
+        return n;
+    }
+    let ext = match mime {
+        _ if voice => "ogg",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "video/webm" => "webm",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/m4a" => "m4a",
+        "audio/ogg" => "ogg",
+        "application/pdf" => "pdf",
+        "image/gif" => "gif",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "application/zip" => "zip",
+        _ => "bin",
+    };
+    let stem = if voice {
+        "tin-nhan-thoai"
+    } else if mime.starts_with("video/") {
+        "video"
+    } else if mime.starts_with("audio/") {
+        "am-thanh"
+    } else {
+        "tep"
+    };
+    format!("{stem}.{ext}")
+}
+
+/// Where a Telegram message's file is kept once downloaded.
+fn tg_file_path(id: &str, name: &str) -> std::path::PathBuf {
+    let safe: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
+    zl_client_core::cache_dir().join("telegram").join("files").join(id.replace([':', '/'], "_")).join(safe)
+}
+
+/// Where a Telegram photo is kept (the full size; the chat shows it shrunk).
+fn tg_photo_path(id: &str) -> std::path::PathBuf {
+    zl_client_core::cache_dir().join("telegram").join(format!("{}.jpg", id.replace([':', '/'], "_")))
+}
+
 fn label(text: &str, what: &str) -> MessageBody {
     MessageBody::Text { text: if text.is_empty() { format!("[{what}]") } else { format!("[{what}] {text}") }, mentions: vec![] }
 }
@@ -1460,12 +1587,10 @@ fn convert_raw(raw: &tl::enums::Message, thread: &str, names: &HashMap<String, S
                 _ => None,
             });
             let voice = d.voice || attrs.iter().any(|a| matches!(a, tl::enums::DocumentAttribute::Audio(x) if x.voice));
-            let video = d.video || d.round || doc.is_some_and(|d| d.mime_type.starts_with("video/"));
+            let mime = doc.map(|d| d.mime_type.clone()).unwrap_or_default();
             match sticker {
                 Some(e) => MessageBody::Text { text: if e.is_empty() { "[Nhãn dán]".into() } else { format!("[Nhãn dán {e}]") }, mentions: vec![] },
-                None if voice => label(&text, "Tin nhắn thoại"),
-                None if video => label(&text, "Video"),
-                None => label(&text, &format!("Tệp {}", name.unwrap_or_else(|| "tệp".into()))),
+                None => file_body(thread, id, &text, file_name(name, &mime, voice), doc.map(|d| d.size.max(0) as u64)),
             }
         }
         (_, Some(M::Poll(_))) => label(&text, "Bình chọn"),

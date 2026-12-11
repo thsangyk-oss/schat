@@ -258,7 +258,7 @@ pub fn fit(w: u32, h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
     (w * s, h * s)
 }
 
-fn size_text(n: u64) -> String {
+pub(crate) fn size_text(n: u64) -> String {
     match n {
         n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / (1u64 << 30) as f64),
         n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1u64 << 20) as f64),

@@ -666,7 +666,9 @@ impl App {
                 item.media_kind = format!("{kind:?}").into();
                 let is_visual = matches!(kind, MediaKind::Photo | MediaKind::Video | MediaKind::Gif);
                 if !is_visual || !caption.starts_with('[') {
-                    item.text = if matches!(kind, MediaKind::File) { SharedString::new() } else { caption.clone().into() };
+                    // Zalo files carry their name as caption; Telegram ones may have a real caption.
+                    let tg_caption = crate::tg::is_tg(&m.id) && !caption.starts_with('[');
+                    item.text = if matches!(kind, MediaKind::File) && !tg_caption { SharedString::new() } else { caption.clone().into() };
                 }
                 item.file_name = match kind {
                     MediaKind::File => info.and_then(|i| i.file_name.clone()).unwrap_or_else(|| caption.clone()),
@@ -938,6 +940,9 @@ impl App {
 
     /// Download the original; open it with the system (desktop) or save it to Downloads.
     pub(crate) fn save_or_open(&mut self, id: String, info: MediaInfo, open: bool) {
+        if crate::tg::is_tg(&id) {
+            return self.tg_open_file(id, info, open);
+        }
         let Some(c) = self.client.clone() else { return };
         self.toast(if open { "Đang mở…" } else { "Đang lưu…" }.into());
         self.rt.spawn(async move {
@@ -1049,6 +1054,10 @@ impl App {
     }
 
     pub(crate) fn send_files(&mut self, paths: Vec<std::path::PathBuf>) {
+        // Telegram files go straight to Telegram (file picker, gallery, Ctrl+V, drop).
+        if self.current.as_deref().is_some_and(crate::tg::is_tg) {
+            return self.tg_send_files(paths);
+        }
         let (Some(thread), Some(c)) = (self.current.clone(), self.client.clone()) else { return };
         if paths.is_empty() {
             return;

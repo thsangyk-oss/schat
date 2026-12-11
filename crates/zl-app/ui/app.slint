@@ -12,6 +12,15 @@ export { NotifyWindow, TickerWindow, CallWindow, NoteCard, TickItem } from "noti
 import { ExtRow, ExtList } from "ext.slint";
 import { TgSection, TgSpaces } from "spaces.slint";
 export { ExtRow, TgSection }
+
+// Settings-free "add to channel" sheet: one row per channel.
+export struct ChannelPick {
+    id: string,
+    name: string,
+    initials: string,
+    color: color,
+    checked: bool,
+}
 export { Theme, ThreadItem, ChannelItem, StagedItem, PollOptionItem, MsgItem, ReactionChip, ContactItem, SearchItem, StickerItem, PackItem, GalleryItem }
 
 /// A row of the message context menu.
@@ -235,6 +244,10 @@ export component AppWindow inherits Window {
     in-out property <bool> channel-users-open: true;
     // thread menu opened from a channel: pin inside it
     in property <bool> menu-in-channel;
+    // "Thêm vào kênh" sheet
+    in property <string> pick-name;
+    in property <[ChannelPick]> channel-picks;
+    callback contact-menu(string);
     // thread menu of a Telegram chat / topic: only pin and mark read
     in property <bool> menu-thread-tg;
     in property <bool> menu-channel-pinned;
@@ -1429,6 +1442,7 @@ export component AppWindow inherits Window {
                                 item: c;
                                 selectable: root.panel != "contacts";
                                 clicked => { root.contact-clicked(c.id); }
+                                menu => { if root.panel == "contacts" { root.contact-menu(c.id); } }
                             }
                         }
                         if root.contacts.length == 0 && !root.contacts-loading: Text { text: "Không có kết quả"; color: Theme.text2; }
@@ -1492,6 +1506,7 @@ export component AppWindow inherits Window {
                                 { id: "mute", label: root.thread-muted ? "Bật thông báo" : "Tắt thông báo", icon: root.thread-muted ? @image-url("icons/bell.svg") : @image-url("icons/bell-off.svg") },
                                 { id: "search", label: "Tìm tin", icon: @image-url("icons/search.svg") },
                                 { id: "pinned", label: "Tin ghim", icon: @image-url("icons/pin.svg") },
+                                { id: "channel", label: "Thêm vào kênh", icon: @image-url("icons/hash.svg") },
                             ]: VerticalLayout {
                                 spacing: 6px;
                                 width: 84px;
@@ -2106,10 +2121,11 @@ export component AppWindow inherits Window {
             if root.sheet == "thread": Sheet {
                 narrow: root.narrow;
                 title: root.menu-thread-name;
-                content-h: (root.menu-thread-tg ? (root.menu-thread-unread ? 2 : 1) : 6 + (root.menu-in-channel ? 1 : 0) + (root.bubbles-available ? 1 : 0)) * (Theme.mobile ? 52px : 44px);
+                content-h: (root.menu-thread-tg ? (root.menu-thread-unread ? 2 : 1) : 7 + (root.menu-in-channel ? 1 : 0) + (root.bubbles-available ? 1 : 0)) * (Theme.mobile ? 52px : 44px);
                 close => { root.close-sheet(); }
                 if root.menu-thread-tg: MenuRow { icon: @image-url("icons/pin.svg"); text: root.menu-thread-pinned ? "Bỏ ghim" : "Ghim lên đầu"; clicked => { root.act("thread-pin", root.menu-thread-id); } }
                 if root.menu-thread-tg && root.menu-thread-unread: MenuRow { icon: @image-url("icons/unread.svg"); text: "Đánh dấu đã đọc"; clicked => { root.act("thread-unread", root.menu-thread-id); } }
+                if !root.menu-thread-tg: MenuRow { icon: @image-url("icons/hash.svg"); text: "Thêm vào kênh…"; clicked => { root.act("channel-pick", root.menu-thread-id); } }
                 if !root.menu-thread-tg && root.menu-in-channel: MenuRow { icon: @image-url("icons/hash.svg"); text: root.menu-channel-pinned ? "Bỏ ghim trong kênh" : "Ghim trong kênh"; clicked => { root.act("channel-pin", root.menu-thread-id); } }
                 if !root.menu-thread-tg: MenuRow { icon: @image-url("icons/pin.svg"); text: root.menu-thread-pinned ? "Bỏ ghim" : "Ghim lên đầu"; clicked => { root.act("thread-pin", root.menu-thread-id); } }
                 if !root.menu-thread-tg: MenuRow { icon: root.menu-thread-muted ? @image-url("icons/bell.svg") : @image-url("icons/bell-off.svg"); text: root.menu-thread-muted ? "Bật thông báo" : "Tắt thông báo"; clicked => { root.act("thread-mute", root.menu-thread-id); } }
@@ -2162,12 +2178,59 @@ export component AppWindow inherits Window {
                 MenuRow { icon: @image-url("icons/bell-off.svg"); text: "Cho đến khi bật lại"; clicked => { root.act("mute-for", "0"); } }
             }
 
+            if root.sheet == "channel-pick": Sheet {
+                narrow: root.narrow;
+                title: "Thêm \"" + root.pick-name + "\" vào kênh";
+                content-h: min(root.channel-picks.length + 1, 8) * (Theme.mobile ? 56px : 48px);
+                close => { root.close-sheet(); }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: pick-col.preferred-height;
+                    pick-col := VerticalLayout {
+                        width: parent.width;
+                        for c in root.channel-picks: Rectangle {
+                            height: Theme.mobile ? 56px : 48px;
+                            background: pick-ta.pressed ? Theme.pressed : pick-ta.has-hover ? Theme.hover : transparent;
+                            pick-ta := TouchArea { mouse-cursor: pointer; clicked => { root.act("channel-pick-toggle", c.id); } }
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 14px;
+                                alignment: stretch;
+                                Avatar { size: 34px; initials: c.initials; tint: c.color; y: (parent.height - self.height) / 2; }
+                                Text {
+                                    text: c.name;
+                                    color: Theme.text;
+                                    font-size: Theme.fs;
+                                    font-weight: c.checked ? 600 : 400;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 11px;
+                                    border-width: c.checked ? 0 : 2px;
+                                    border-color: Theme.text2;
+                                    background: c.checked ? Theme.accent : transparent;
+                                    if c.checked: Icon { source: @image-url("icons/check.svg"); tint: white; width: 16px; height: 16px; x: 3px; y: 3px; }
+                                }
+                            }
+                        }
+                        MenuRow { icon: @image-url("icons/plus.svg"); text: "Tạo kênh mới"; clicked => { root.act("channel-pick-new", ""); } }
+                    }
+                }
+            }
+
             if root.sheet == "member": Sheet {
                 narrow: root.narrow;
                 title: root.member-name;
-                content-h: (root.my-role == "owner" ? 4 : root.my-role == "admin" && root.member-role == "" ? 2 : 1) * (Theme.mobile ? 52px : 44px);
+                content-h: (root.my-role == "owner" ? 5 : root.my-role == "admin" && root.member-role == "" ? 3 : 2) * (Theme.mobile ? 52px : 44px);
                 close => { root.close-sheet(); }
                 MenuRow { icon: @image-url("icons/message.svg"); text: "Nhắn tin riêng"; clicked => { root.act("member-chat", root.member-id); } }
+                MenuRow { icon: @image-url("icons/hash.svg"); text: "Thêm vào kênh…"; clicked => { root.act("member-channel", root.member-id); } }
                 if root.my-role == "owner" && root.member-role == "": MenuRow { icon: @image-url("icons/shield.svg"); text: "Bổ nhiệm phó nhóm"; clicked => { root.act("member-admin", root.member-id); } }
                 if root.my-role == "owner" && root.member-role == "admin": MenuRow { icon: @image-url("icons/shield.svg"); text: "Xóa quyền phó nhóm"; clicked => { root.act("member-unadmin", root.member-id); } }
                 if root.my-role == "owner" && root.member-role != "owner": MenuRow { icon: @image-url("icons/crown.svg"); text: "Chuyển quyền trưởng nhóm"; clicked => { root.act("member-owner", root.member-id); } }

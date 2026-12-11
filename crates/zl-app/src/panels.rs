@@ -27,6 +27,7 @@ pub fn wire(ui: &AppWindow) {
     ui.on_confirm_contacts(|| with_app(|a| a.confirm_contacts()));
     ui.on_find_phone(|phone| with_app(|a| a.find_phone(phone.to_string())));
     ui.on_member_clicked(|id| with_app(|a| a.show_member_menu(id.to_string())));
+    ui.on_contact_menu(|id| with_app(|a| a.channel_action("channel-pick", id.to_string())));
     ui.on_group_setting(|i, v| with_app(|a| a.set_group_setting(i, v)));
     ui.on_search_changed(|q| with_app(|a| a.search(q.to_string())));
     ui.on_search_open(|id, thread| with_app(|a| a.open_search_hit(id.to_string(), thread.to_string())));
@@ -207,7 +208,8 @@ impl App {
                     true,
                 );
             }
-            "channel-new" | "channel-edit" | "channel-rename" | "channel-delete" | "channel-groups-first" | "channel-pin" => {
+            "channel-new" | "channel-edit" | "channel-rename" | "channel-delete" | "channel-groups-first" | "channel-pin"
+            | "channel-pick" | "channel-pick-toggle" | "channel-pick-new" | "member-channel" | "info-channel" => {
                 self.channel_action(kind, arg)
             }
             "poll-toggle" | "poll-submit" | "poll-add" | "poll-end" | "poll-new" | "poll-create" => self.poll_action(kind, arg),
@@ -291,7 +293,7 @@ impl App {
         }
     }
 
-    fn member_name(&self, uid: &str) -> String {
+    pub(crate) fn member_name(&self, uid: &str) -> String {
         self.group
             .as_ref()
             .and_then(|g| g.members.iter().find(|m| m.uid == uid))
@@ -582,8 +584,9 @@ impl App {
         if let Some(u) = self.found_user.as_ref().filter(|u| u.id == id) {
             return Some(u.clone());
         }
-        let (f, g) = self.contacts.as_ref()?;
-        f.iter().chain(g.iter()).find(|c| c.id == id).cloned().or_else(|| {
+        // Contacts may not be loaded yet (only the contacts panel loads them): conversations still count.
+        let from_contacts = self.contacts.as_ref().and_then(|(f, g)| f.iter().chain(g.iter()).find(|c| c.id == id).cloned());
+        from_contacts.or_else(|| {
             self.thread(id).map(|t| Contact { id: t.id.clone(), name: t.name.clone(), avatar: t.avatar_media.clone(), is_group: t.is_group, members: 0 })
         })
     }
@@ -1126,7 +1129,7 @@ impl App {
             DialogAction::TransferOwner(g, u) => self.fire_ok(Command::TransferOwner { group: g, user: u }, "Đã chuyển quyền trưởng nhóm", "Không chuyển được"),
             DialogAction::RenameGroup(g) if !input.is_empty() => self.fire_ok(Command::RenameGroup { group: g, name: input }, "Đã đổi tên nhóm", "Không đổi tên được"),
             DialogAction::RenameGroup(_) => {}
-            a @ (DialogAction::NewChannel | DialogAction::RenameChannel(_) | DialogAction::DeleteChannel(_)) => {
+            a @ (DialogAction::NewChannel | DialogAction::NewChannelPick | DialogAction::RenameChannel(_) | DialogAction::DeleteChannel(_)) => {
                 self.channel_dialog_ok(a, input)
             }
             a @ (DialogAction::PollAddOption(_) | DialogAction::PollEnd(_)) => self.poll_dialog_ok(a, input),

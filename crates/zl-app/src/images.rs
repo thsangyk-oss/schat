@@ -10,7 +10,7 @@ use zl_client_core::zl_proto::{MediaInfo, MediaKind, MediaState, Message, Messag
 use crate::{on_ui, util, with_app, App};
 
 pub(crate) const THUMB_MAX: u32 = 560;
-const VIEWER_MAX: u32 = 2048;
+pub(crate) const VIEWER_MAX: u32 = 2048;
 
 pub(crate) type Decoded = (SharedPixelBuffer<Rgba8Pixel>, u32, u32);
 
@@ -114,6 +114,9 @@ impl App {
             self.ui.set_viewer_caption(caption.into());
         }
         self.ui.set_viewer_open(true);
+        if crate::tg::is_tg(&m.id) {
+            return self.tg_viewer_original(m.id.clone());
+        }
         let (Some(_), Some(c)) = (original, self.client.clone()) else { return };
         let id = m.id.clone();
         self.rt.spawn(async move {

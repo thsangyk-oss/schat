@@ -7,7 +7,7 @@ use std::rc::Rc;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, PhysicalSize, SharedString, VecModel};
-use zl_app::{AppWindow, ExtRow, TgSection, ChannelItem, StagedItem, PollOptionItem, ContactItem, MsgItem, ReactionChip, SearchItem, Theme, ThreadItem};
+use zl_app::{AppWindow, ChannelPick, ExtRow, TgSection, ChannelItem, StagedItem, PollOptionItem, ContactItem, MsgItem, ReactionChip, SearchItem, Theme, ThreadItem};
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -217,6 +217,19 @@ fn main() -> anyhow::Result<()> {
     ui.set_menu_can_copy(true);
     ui.set_sheet(s("msg"));
     render(&window, 400, 820, &format!("{out}/phone-msg-menu.png"));
+    ui.set_sheet(s(""));
+
+    // -- add to channel
+    let pick = |id: &str, name: &str, col: u32, checked: bool| ChannelPick { id: s(id), name: s(name), initials: s(&name[..1]), color: c(col), checked };
+    ui.set_pick_name(s("Lớp K62 CNTT"));
+    ui.set_channel_picks(ModelRc::new(VecModel::from(vec![
+        pick("w", "Công việc", 0x3949ab, true),
+        pick("f", "Gia đình", 0xe53935, false),
+        pick("s", "Trường học", 0x00897b, true),
+    ])));
+    ui.set_sheet(s("channel-pick"));
+    render(&window, 1200, 780, &format!("{out}/desktop-channel-pick.png"));
+    render(&window, 400, 820, &format!("{out}/phone-channel-pick.png"));
     ui.set_sheet(s(""));
 
     // -- group info (dark)

@@ -5,7 +5,9 @@
 use uuid::Uuid;
 use zl_client_core::zl_proto::{Channel, Command, Contact, RespData};
 
-use crate::{util, App, ChannelItem, ContactItem, DialogAction};
+use slint::{ModelRc, VecModel};
+
+use crate::{util, App, ChannelItem, ChannelPick, ContactItem, DialogAction};
 
 /// The channels folder (shown first in the folder bar).
 pub(crate) const FOLDER_CHANNELS: i32 = 5;
@@ -120,6 +122,27 @@ impl App {
                 self.save_channels(if pinned_now { "Đã ghim trong kênh" } else { "Đã bỏ ghim trong kênh" });
                 self.rebuild_threads();
             }
+            // "Thêm vào kênh…": thread menu (arg = thread), contacts (arg = contact id), group member, info page.
+            "channel-pick" => {
+                let Some(c) = self.contact_by_id(&arg) else { return };
+                self.channel_pick_open(c);
+            }
+            "member-channel" => {
+                let name = self.member_name(&arg);
+                let c = self.contact_by_id(&arg).unwrap_or(Contact { id: arg, name, avatar: None, is_group: false, members: 0 });
+                self.channel_pick_open(c);
+            }
+            "info-channel" => {
+                let Some(id) = self.current.clone() else { return };
+                let Some(c) = self.contact_by_id(&id) else { return };
+                self.channel_pick_open(c);
+            }
+            "channel-pick-toggle" => self.channel_pick_toggle(arg),
+            "channel-pick-new" => {
+                self.ui.set_dialog_input("".into());
+                self.ui.set_dialog_placeholder("Ví dụ: Công việc, Gia đình".into());
+                self.open_dialog(DialogAction::NewChannelPick, "prompt", "Tạo kênh mới", "", "Tạo", false);
+            }
             "channel-rename" => {
                 let Some(c) = self.edited_channel().cloned() else { return };
                 self.ui.set_dialog_input(c.name.into());
@@ -150,6 +173,16 @@ impl App {
                 self.rebuild_threads();
                 self.open_channel_editor(id);
             }
+            DialogAction::NewChannelPick if !input.is_empty() => {
+                let Some(t) = self.channel_pick.clone() else { return };
+                self.ensure_thread(&t);
+                let id = Uuid::new_v4().simple().to_string();
+                self.channels.push(Channel { id, name: input.clone(), threads: vec![t.id.clone()], ..Default::default() });
+                self.save_channels("");
+                self.toast(format!("Đã thêm {} vào kênh {input}", t.name));
+                self.rebuild_channel_picks();
+                self.rebuild_threads();
+            }
             DialogAction::RenameChannel(id) if !input.is_empty() => {
                 if let Some(c) = self.channels.iter_mut().find(|c| c.id == id) {
                     c.name = input.clone();
@@ -168,6 +201,62 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    // -- "Thêm vào kênh" sheet ----------------------------------------------------------------
+
+    fn channel_pick_open(&mut self, target: Contact) {
+        if crate::tg::is_tg(&target.id) {
+            return;
+        }
+        self.ui.set_pick_name(target.name.clone().into());
+        self.channel_pick = Some(target);
+        self.rebuild_channel_picks();
+        self.ui.set_sheet("channel-pick".into());
+    }
+
+    fn rebuild_channel_picks(&self) {
+        let Some(t) = &self.channel_pick else { return };
+        let items: Vec<ChannelPick> = self
+            .channels
+            .iter()
+            .map(|c| ChannelPick {
+                id: c.id.clone().into(),
+                name: c.name.clone().into(),
+                initials: util::initials(&c.name).into(),
+                color: util::tint(&c.id),
+                checked: c.threads.contains(&t.id),
+            })
+            .collect();
+        self.ui.set_channel_picks(ModelRc::new(VecModel::from(items)));
+    }
+
+    /// A contact without a conversation yet gets one, so it shows up in the channel.
+    fn ensure_thread(&self, c: &Contact) {
+        if self.thread(&c.id).is_none() {
+            self.fire(Command::OpenThread { id: c.id.clone(), is_group: c.is_group, name: c.name.clone() }, "");
+        }
+    }
+
+    fn channel_pick_toggle(&mut self, channel: String) {
+        let Some(t) = self.channel_pick.clone() else { return };
+        let Some(c) = self.channels.iter_mut().find(|c| c.id == channel) else { return };
+        let added = if let Some(i) = c.threads.iter().position(|x| *x == t.id) {
+            c.threads.remove(i);
+            c.pinned.retain(|p| *p != t.id);
+            false
+        } else {
+            c.threads.push(t.id.clone());
+            true
+        };
+        let name = c.name.clone();
+        if added {
+            self.ensure_thread(&t);
+        }
+        self.save_channels("");
+        self.toast(if added { format!("Đã thêm {} vào kênh {name}", t.name) } else { format!("Đã bỏ {} khỏi kênh {name}", t.name) });
+        self.rebuild_channel_picks();
+        self.rebuild_threads();
     }
 
     fn open_channel_editor(&mut self, id: String) {

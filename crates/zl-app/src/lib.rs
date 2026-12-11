@@ -125,6 +125,8 @@ pub(crate) enum DialogAction {
     DeleteForMe(String, String),
     EnableLink(String),
     NewChannel,
+    /// A new channel holding the conversation of the "Thêm vào kênh" sheet.
+    NewChannelPick,
     RenameChannel(String),
     DeleteChannel(String),
     PollAddOption(i64),
@@ -255,6 +257,8 @@ pub(crate) struct App {
     pub channel_groups: Rc<VecModel<ThreadItem>>,
     /// Channel open in the editor (Settings → Kênh).
     pub channel_edit: Option<String>,
+    /// Who the "Thêm vào kênh" sheet is for.
+    pub channel_pick: Option<Contact>,
 
     // open conversation (see chat.rs)
     pub current: Option<String>,
@@ -531,6 +535,7 @@ pub fn run() -> anyhow::Result<()> {
         channel_users,
         channel_groups,
         channel_edit: None,
+        channel_pick: None,
         current: None,
         messages: Vec::new(),
         extras: HashMap::new(),
